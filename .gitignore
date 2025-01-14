@@ -1,0 +1,25 @@
+Thumbs.db
+.gradle
+target/
+out/
+.micronaut/
+*.iml
+*.ipr
+*.iws
+.project
+.settings
+.classpath
+.factorypath
+build/
+# Tooling
+.idea/
+.DS_Store
+*.log
+*.csv
+results*.json
+.env
+.env.*
+*.env
+demo/.env
+.claude/**
+nohup.out

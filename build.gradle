@@ -1,0 +1,40 @@
+plugins {
+    id("io.micronaut.application") version "5.0.2" apply false
+    id("io.micronaut.library") version "5.0.2" apply false
+    id("com.gradleup.shadow") version "9.4.1" apply false
+    id("io.micronaut.aot") version "5.0.2" apply false
+}
+
+allprojects {
+    repositories {
+        mavenCentral()
+    }
+}
+
+subprojects {
+    plugins.withId("java") {
+        apply plugin: "jacoco"
+        jacoco {
+            toolVersion = "0.8.16"
+        }
+        tasks.named("test") {
+            finalizedBy(tasks.named("jacocoTestReport"))
+        }
+        tasks.named("jacocoTestReport") {
+            dependsOn(tasks.named("test"))
+            classDirectories.setFrom(files(classDirectories.files.collect {
+                fileTree(dir: it, exclude: [
+                    '**/*$*Definition*',
+                    '**/*$*Introspection*',
+                    '**/*$*Intercepted*',
+                    '**/*$*Exec*',
+                    '**/*$*Reference*'
+                ])
+            }))
+            reports {
+                xml.required = true
+                html.required = true
+            }
+        }
+    }
+}
