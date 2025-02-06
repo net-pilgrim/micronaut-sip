@@ -1,0 +1,93 @@
+plugins {
+    id("io.micronaut.library") version "5.0.2"
+    id("maven-publish")
+}
+
+version = "0.1." + (findProperty("buildNumber") ?: "3")
+group = "net.pilgrim"
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    annotationProcessor("io.micronaut:micronaut-inject-java")
+    testAnnotationProcessor("io.micronaut:micronaut-inject-java")
+
+    api("io.micronaut:micronaut-core")
+    api("org.slf4j:slf4j-api")
+
+    testImplementation(platform("org.junit:junit-bom:5.12.2"))
+    testImplementation("org.junit.jupiter:junit-jupiter-api")
+    testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+java {
+    sourceCompatibility = JavaVersion.toVersion("25")
+    targetCompatibility = JavaVersion.toVersion("25")
+    withSourcesJar()
+    withJavadocJar()
+}
+
+micronaut {
+    testRuntime("junit5")
+    processing {
+        incremental(true)
+        annotations("net.pilgrim.statemachine.*")
+    }
+}
+
+tasks.withType(JavaCompile).configureEach {
+    options.encoding = "UTF-8"
+    options.compilerArgs.addAll([
+        "-parameters"
+    ])
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+}
+
+tasks.withType(Javadoc).configureEach {
+    options.addStringOption('Xdoclint:none', '-quiet')
+}
+
+publishing {
+    publications {
+        mavenJava(MavenPublication) {
+            from components.java
+            groupId = "net.pilgrim"
+            artifactId = "statemachine-core"
+            version = project.version
+
+            pom {
+                name = "Core State Machine"
+                description = "SCXML 1.0 state machine core engine and expression evaluator"
+                url = "https://github.com/net-pilgrim/micronaut-sip"
+                licenses {
+                    license {
+                        name = "GNU Affero General Public License v3.0"
+                        url = "https://www.gnu.org/licenses/agpl-3.0.txt"
+                    }
+                }
+                developers {
+                    developer {
+                        id = "author"
+                        name = "Daniel Voina"
+                    }
+                }
+            }
+        }
+    }
+    repositories {
+        maven {
+            name = "GitHubPackages"
+            url = uri("https://maven.pkg.github.com/" + (System.getenv("GITHUB_REPOSITORY") ?: "net-pilgrim/micronaut-sip"))
+            credentials {
+                username = System.getenv("GITHUB_ACTOR") ?: ""
+                password = System.getenv("GITHUB_TOKEN") ?: ""
+            }
+        }
+    }
+}
