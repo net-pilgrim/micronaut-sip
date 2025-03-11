@@ -1,0 +1,69 @@
+plugins {
+    id("java-library")
+    id("maven-publish")
+}
+
+version = "0.1." + (findProperty("buildNumber") ?: "3")
+group = "net.pilgrim"
+
+dependencies {
+    testImplementation(platform("org.junit:junit-bom:5.12.2"))
+    testImplementation("org.junit.jupiter:junit-jupiter-api")
+    testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+java {
+    sourceCompatibility = JavaVersion.toVersion("25")
+    targetCompatibility = JavaVersion.toVersion("25")
+    withSourcesJar()
+    withJavadocJar()
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+    failOnNoDiscoveredTests = false
+}
+
+tasks.withType(Javadoc).configureEach {
+    options.addStringOption('Xdoclint:none', '-quiet')
+}
+
+publishing {
+    publications {
+        mavenJava(MavenPublication) {
+            from components.java
+            groupId = "net.pilgrim"
+            artifactId = "micronaut-sdp"
+            version = project.version
+
+            pom {
+                name = "Micronaut SDP"
+                description = "Lightweight SDP parser and offer/answer helper for Micronaut SIP"
+                url = "https://github.com/net-pilgrim/micronaut-sip"
+                licenses {
+                    license {
+                        name = "GNU Affero General Public License v3.0"
+                        url = "https://www.gnu.org/licenses/agpl-3.0.txt"
+                    }
+                }
+                developers {
+                    developer {
+                        id = "author"
+                        name = "Micronaut SIP Contributor"
+                    }
+                }
+            }
+        }
+    }
+    repositories {
+        maven {
+            name = "GitHubPackages"
+            url = uri("https://maven.pkg.github.com/" + (System.getenv("GITHUB_REPOSITORY") ?: "net-pilgrim/micronaut-sip"))
+            credentials {
+                username = System.getenv("GITHUB_ACTOR") ?: ""
+                password = System.getenv("GITHUB_TOKEN") ?: ""
+            }
+        }
+    }
+}

@@ -1,3 +1,4 @@
 rootProject.name = "sip-parent"
 
+include("micronaut-sdp")
 include("statemachine-core")
