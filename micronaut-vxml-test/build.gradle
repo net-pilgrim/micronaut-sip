@@ -1,0 +1,50 @@
+plugins {
+    id("io.micronaut.library") version "5.0.2"
+    id("maven-publish")
+}
+
+version = "0.1." + (findProperty("buildNumber") ?: "3")
+group = "net.pilgrim"
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    api(project(":micronaut-vxml"))
+    api(project(":micronaut-sip"))
+    api(project(":micronaut-rtp"))
+    api("io.projectreactor:reactor-core")
+    api("org.slf4j:slf4j-api")
+
+    testImplementation(platform("org.junit:junit-bom:5.12.2"))
+    testImplementation("org.junit.jupiter:junit-jupiter-api")
+    testRuntimeOnly("org.junit.jupiter:junit-jupiter-engine")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+java {
+    sourceCompatibility = JavaVersion.toVersion("25")
+    targetCompatibility = JavaVersion.toVersion("25")
+}
+
+micronaut {
+    testRuntime("junit5")
+    processing {
+        incremental(true)
+        annotations("net.pilgrim.vxml.test.*")
+    }
+}
+
+tasks.withType(Test).configureEach {
+    useJUnitPlatform()
+    failOnNoDiscoveredTests = false
+}
+
+tasks.register('runDemo', JavaExec) {
+    group = 'verification'
+    description = 'Runs VxmlPlaywrightDemo and exports a trace bundle (call.wav, trace.json, trace.html)'
+    classpath = sourceSets.main.runtimeClasspath
+    mainClass = 'net.pilgrim.vxml.test.demo.VxmlPlaywrightDemo'
+    args = [layout.buildDirectory.dir('vxml-demo-trace').get().asFile.absolutePath]
+}
