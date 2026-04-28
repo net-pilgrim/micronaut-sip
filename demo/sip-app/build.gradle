@@ -1,0 +1,81 @@
+plugins {
+    id("io.micronaut.application") version "5.0.2"
+    id("com.gradleup.shadow") version "9.4.1"
+}
+
+version = "0.1." + (findProperty("buildNumber") ?: "3")
+group = "net.pilgrim"
+
+repositories {
+    mavenCentral()
+}
+
+dependencies {
+    annotationProcessor("io.micronaut:micronaut-http-validation")
+    annotationProcessor("io.micronaut.serde:micronaut-serde-processor")
+
+    implementation(project(":micronaut-sdp"))
+    implementation(project(":micronaut-rtp"))
+    implementation(project(":micronaut-sip"))
+    implementation(project(":micronaut-vxml"))
+    implementation(project(":micronaut-mrcp"))
+    implementation(project(":micronaut-msml"))
+    implementation(project(":micronaut-sgw"))
+    implementation("io.micronaut.objectstorage:micronaut-object-storage-core")
+    implementation("io.projectreactor:reactor-core")
+    implementation("io.micronaut.serde:micronaut-serde-jackson")
+    implementation("io.micronaut:micronaut-websocket")
+    implementation("io.micronaut:micronaut-management")
+    implementation("io.micronaut.micrometer:micronaut-micrometer-core")
+    implementation("io.micronaut.micrometer:micronaut-micrometer-registry-prometheus")
+
+    runtimeOnly("io.micronaut.objectstorage:micronaut-object-storage-local")
+    runtimeOnly("ch.qos.logback:logback-classic")
+
+    testImplementation(project(":micronaut-sdp"))
+    testImplementation(project(":micronaut-rtp"))
+    testImplementation(project(":micronaut-sip"))
+    testImplementation(project(":micronaut-vxml"))
+    testImplementation(project(":micronaut-vxml-test"))
+    testImplementation(project(":micronaut-mrcp"))
+    testImplementation("io.micronaut.objectstorage:micronaut-object-storage-core")
+    testImplementation("io.micronaut.objectstorage:micronaut-object-storage-local")
+    testImplementation("io.projectreactor:reactor-test")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+}
+
+application {
+    mainClass = "net.pilgrim.Application"
+}
+
+java {
+    sourceCompatibility = JavaVersion.toVersion("25")
+    targetCompatibility = JavaVersion.toVersion("25")
+}
+
+micronaut {
+    runtime("netty")
+    testRuntime("junit5")
+    processing {
+        incremental(true)
+        annotations("net.pilgrim.*")
+    }
+}
+
+tasks.withType(AbstractTestTask).configureEach {
+    failOnNoDiscoveredTests = false
+}
+
+graalvmNative {
+    binaries {
+        main {
+            imageName = "sip-app"
+            mainClass = "net.pilgrim.Application"
+            buildArgs.addAll(
+                "--no-fallback",
+                "-H:+ReportExceptionStackTraces",
+                "-H:IncludeResources=prompts/.*|vxml/.*"
+            )
+        }
+    }
+}
