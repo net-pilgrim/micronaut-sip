@@ -1,0 +1,41 @@
+name: SSP CAMEL InitialDP Client (M3UA/SCTP)
+role: client
+transport: sctp
+host: 127.0.0.1
+port: 2905
+repeat: 3
+timeoutMs: 5000
+
+m3ua:
+  opc: 1
+  dpc: 2
+  callingSsn: 147
+  calledSsn: 146
+  autoHandshake: true
+  autoBeat: true
+
+traffic:
+  - send:
+      m3ua: DATA
+      tcap:
+        type: TC_BEGIN
+        otid: "${seqHex8}"
+        applicationContext: cap-gsmSSF-to-gsmSCF-AC
+        components:
+          - type: INVOKE
+            invokeId: 1
+            operation: initialDP
+            params:
+              serviceKey: 1
+              calledPartyNumber: "33612345678"
+              callingPartyNumber: "33698765432"
+
+  - receive:
+      m3ua: DATA
+      tcap:
+        type: TC_CONTINUE
+      expect:
+        tcap.dtid: "${seqHex8}"
+        component.0.operation: connect
+      store:
+        destination: component.0.params.destinationRoutingAddress

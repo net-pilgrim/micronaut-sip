@@ -1,0 +1,40 @@
+name: SCP CAMEL PlayAnnouncement (M3UA/SCTP)
+role: server
+transport: sctp
+host: 0.0.0.0
+port: 2905
+repeat: 0
+timeoutMs: 5000
+
+m3ua:
+  opc: 2
+  dpc: 1
+  callingSsn: 146
+  calledSsn: 147
+  autoHandshake: true
+  autoBeat: true
+
+traffic:
+  - receive:
+      m3ua: DATA
+      tcap:
+        type: TC_BEGIN
+      expect:
+        component.0.operation: initialDP
+      store:
+        clientOtid: tcap.otid
+
+  - send:
+      m3ua: DATA
+      tcap:
+        type: TC_CONTINUE
+        otid: "${seqHex8}"
+        dtid: "${clientOtid}"
+        components:
+          - type: INVOKE
+            invokeId: 1
+            operation: playAnnouncement
+            params:
+              messageId: 101
+              numberOfLoops: 1
+              requestAnnouncementComplete: true
