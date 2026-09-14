@@ -1,0 +1,81 @@
+services:
+  # Edge SIP Proxy routing inbound traffic to backend sip-app
+  sip-proxy:
+    build:
+      context: ./proxy
+      dockerfile: Dockerfile
+    container_name: demo-sip-proxy
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./proxy/kamailio.cfg:/etc/kamailio/kamailio.cfg:ro
+    depends_on:
+      - sip-app
+
+  # Unified Micronaut SIP application hosting all controllers
+  sip-app:
+    build:
+      context: ..
+      dockerfile: demo/app/Dockerfile
+    container_name: demo-sip-app
+    restart: unless-stopped
+    network_mode: host
+    environment:
+      - SIP_SERVER_UDP_HOST=0.0.0.0
+      - SIP_SERVER_UDP_PORT=5066
+      - SIP_SERVER_TCP_HOST=0.0.0.0
+      - SIP_SERVER_TCP_PORT=5066
+      - SIP_SERVER_ADVERTISED_IP=127.0.0.1
+      - MRCP_SERVER_PORT=1554
+      - MRCP_SERVER_ENABLED=true
+      - RTP_PORT_RANGE_START=40000
+      - RTP_PORT_RANGE_END=40050
+      - SIP_RTP_PORT_RANGE_START=40000
+      - SIP_RTP_PORT_RANGE_END=40050
+      - MISTRAL_API_KEY=${MISTRAL_API_KEY:-}
+      - MISTRAL_AUDIO_API_KEY=${MISTRAL_AUDIO_API_KEY:-}
+      - JAVA_TOOL_OPTIONS=-Djava.net.preferIPv4Stack=true
+      - LOG_LEVEL=INFO
+      - SGW_SCP_ENABLED=${SGW_SCP_ENABLED:-false}
+      - SGW_SCP_PROTOCOL=${SGW_SCP_PROTOCOL:-M3UA}
+      - SGW_SCP_M3UA_HOST=${SGW_SCP_M3UA_HOST:-127.0.0.1}
+      - SGW_SCP_M3UA_PORT=${SGW_SCP_M3UA_PORT:-2905}
+      - SGW_SCP_M3UA_TRANSPORT=${SGW_SCP_M3UA_TRANSPORT:-SCTP}
+
+  # Seagull Simulator acting as an SCP (TCAP over SIP, port 5090)
+  seagull-scp:
+    image: ghcr.io/net-pilgrim/seagull:sha-32b08b9
+    container_name: demo-seagull-scp
+    restart: unless-stopped
+    network_mode: host
+    tty: true
+    volumes:
+      - ./seagull:/opt/seagull/scenario:ro
+    working_dir: /opt/seagull/scenario
+    # Default scenario: TCAP over SIP (port 5090 — distinct from Kamailio's port 5080)
+    command: [
+      "-conf", "/opt/seagull/scenario/conf-sip.xml",
+      "-scen", "/opt/seagull/scenario/scenario-scp-sip.xml",
+      "-llevel", "ET"
+    ]
+    depends_on:
+      - sip-app
+
+  # Seagull Simulator acting as an SS7/SIGTRAN SCP (M3UA over native SCTP, port 2905)
+  # Start with: SGW_SCP_ENABLED=true docker compose --profile m3ua up
+  seagull-scp-m3ua:
+    image: ghcr.io/net-pilgrim/seagull:sha-32b08b9
+    container_name: demo-seagull-scp-m3ua
+    profiles: ["m3ua"]
+    restart: unless-stopped
+    network_mode: host
+    tty: true
+    volumes:
+      - ./seagull:/opt/seagull/scenario:ro
+    working_dir: /opt/seagull/scenario
+    command: [
+      "-conf", "/opt/seagull/scenario/conf-m3ua.xml",
+      "-dico", "/opt/seagull/scenario/dictionary-m3ua.xml",
+      "-scen", "/opt/seagull/scenario/${SEAGULL_M3UA_SCENARIO:-scenario-scp-m3ua.xml}",
+      "-llevel", "ET"
+    ]
