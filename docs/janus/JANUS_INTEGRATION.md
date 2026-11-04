@@ -17,9 +17,9 @@ WebRTC Browser <--> Janus Gateway <--> Your SIP Server <--> VXML Interpreter
 ## Components Created
 
 ### 1. Janus Configuration Files
-- `janus-configs/janus.jcfg` - Main Janus configuration
-- `janus-configs/janus.plugin.sip.jcfg` - SIP plugin configuration
-- `janus-configs/janus.transport.websockets.jcfg` - WebSocket transport
+- `docs/janus/janus-configs/janus.jcfg` - Main Janus configuration
+- `docs/janus/janus-configs/janus.plugin.sip.jcfg` - SIP plugin configuration
+- `docs/janus/janus-configs/janus.transport.websockets.jcfg` - WebSocket transport
 
 ### 2. RtpVxmlMedia Bridge
 - `micronaut-vxml/src/main/java/net/pilgrim/vxml/media/RtpVxmlMedia.java`
@@ -47,7 +47,7 @@ Already completed. Janus is installed at `/opt/janus`.
 
 ```bash
 cd /home/dsv/work/sip
-./install-janus-configs.sh
+./docs/janus/install-janus-configs.sh
 ```
 
 ### 3. Start Janus Gateway

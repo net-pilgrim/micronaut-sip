@@ -20,7 +20,7 @@ The Micronaut SIP application combines a reactive Netty transport with a GraalVM
 | Average CPU under 5-minute load | 13.0% | 10.5% | ~20% lower |
 | Sustained call throughput | 49.95 calls/s | 49.92 calls/s | 15,000 calls; 100% success |
 
-Measured mean call latency was approximately 52 ms for both builds; about 50 ms is the sample application's simulated pickup delay, leaving less than 2 ms of SIP stack processing overhead. See [Performance & Benchmarking](doc/PERFORMANCE.md) for full results, test details, and commands.
+Measured mean call latency was approximately 52 ms for both builds; about 50 ms is the sample application's simulated pickup delay, leaving less than 2 ms of SIP stack processing overhead. See [Performance & Benchmarking](docs/PERFORMANCE.md) for full results, test details, and commands.
 
 ---
 
@@ -189,22 +189,23 @@ Measured mean call latency was approximately 52 ms for both builds; about 50 ms 
     - Personalized greeting recording and playback (`prov://<owner>/greeting.wav`) with automatic fallback to system prompts.
     - Caller voicemail deposit with dual-tone termination (`#`, `*`, or caller hangup/BYE) and multi-tenant persistence (`<owner>/<caller>/<timestamp>.wav`).
     - Interactive management portal with PIN authentication, message playback, save, delete, and greeting update.
-    - High-density performance: verified and benchmarked at **100 concurrent calls** in **3.8 seconds** with 100% success rate. See [doc/VOICEMAIL.md](doc/VOICEMAIL.md).
+    - High-density performance: verified and benchmarked at **100 concurrent calls** in **3.8 seconds** with 100% success rate. See [docs/VOICEMAIL.md](docs/VOICEMAIL.md).
 
 ---
 
 ## RFC Compliance
 
-See the [RFC compliance matrix](doc/COMPLIANCE.md) for implemented standards and their verification.
+See the [RFC compliance matrix](docs/COMPLIANCE.md) for implemented standards and their verification.
 
 ---
 
 ## Examples & Call Flows
 
-- See [doc/EXAMPLES.md](doc/EXAMPLES.md) for SIP controller and reactive filter examples.
-- See [doc/VOICEMAIL.md](doc/VOICEMAIL.md) for VoiceXML Voicemail & Answering Machine architecture, state machines, and 100 concurrent calls benchmark.
-- See [doc/MICRONAUT-NETANN.md](doc/MICRONAUT-NETANN.md) for RFC 4240 NetAnn announcement service architecture, parameter specs, and detailed call flows with sequence diagrams.
-- See [doc/TCAP-SGW.md](doc/TCAP-SGW.md) for Telecom Signalling Gateway (SGW) architecture simulating TCAP over SIP, ASN.1 BER encoding, and GSM MAP & CAMEL/INAP call flows with Mermaid sequence diagrams.
+- See [docs/EXAMPLES.md](docs/EXAMPLES.md) for SIP controller and reactive filter examples.
+- See [docs/VOICEMAIL.md](docs/VOICEMAIL.md) for VoiceXML Voicemail & Answering Machine architecture, state machines, and 100 concurrent calls benchmark.
+- See [docs/MICRONAUT-NETANN.md](docs/MICRONAUT-NETANN.md) for RFC 4240 NetAnn announcement service architecture, parameter specs, and detailed call flows with sequence diagrams.
+- See [docs/TCAP-SGW.md](docs/TCAP-SGW.md) for Telecom Signalling Gateway (SGW) architecture simulating TCAP over SIP, ASN.1 BER encoding, and GSM MAP & CAMEL/INAP call flows with Mermaid sequence diagrams.
+- See [docs/janus/](docs/janus/README.md) for WebRTC browser gateway integration with Janus Gateway and RTP/VXML bridge.
 
 ---
 
@@ -313,16 +314,16 @@ The workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) automates
 
 ## Testing
 
-See [doc/TESTING.md](doc/TESTING.md) for automated test suites and protocol conformance testing.
+See [docs/TESTING.md](docs/TESTING.md) for automated test suites and protocol conformance testing.
 
 ---
 
 ## Contributing & Security
 
-See [doc/CONTRIBUTING.md](doc/CONTRIBUTING.md) for contribution guidelines and [doc/SECURITY.md](doc/SECURITY.md) for the security policy.
+See [docs/CONTRIBUTING.md](docs/CONTRIBUTING.md) for contribution guidelines and [docs/SECURITY.md](docs/SECURITY.md) for the security policy.
 
 ---
 
 ## Performance & Benchmarking
 
-See [doc/PERFORMANCE.md](doc/PERFORMANCE.md) for SIPp benchmark results and instructions.
+See [docs/PERFORMANCE.md](docs/PERFORMANCE.md) for SIPp benchmark results and instructions.
