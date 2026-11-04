@@ -825,8 +825,13 @@ public class VxmlSession implements VxmlInterpreter {
         try {
             byte[] videoData = audioLoader.loadAudio(src);
             if (videoData != null && videoData.length > 0 && media != null) {
-                // shortcut: send raw 3gp to client, upgrade to frame extraction when adding codec support
-                media.showVideo(videoData, "video/3gpp");
+                String mimeType = "video/3gpp";
+                if (src.endsWith(".webm")) {
+                    mimeType = "video/webm";
+                } else if (src.endsWith(".mp4")) {
+                    mimeType = "video/mp4";
+                }
+                media.showVideo(videoData, mimeType);
             }
         } catch (Exception e) {
             LOG.warn("Failed loading video '{}' for Call-ID: {}", src, callId, e);

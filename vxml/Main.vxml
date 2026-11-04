@@ -101,42 +101,42 @@
 			   session.connection.protocol.sip.requesturi['TITLES'])
 					AppState.TITLES = session.connection.protocol.sip.requesturi['TITLES'];
 			else
-					AppState.TITLES = '../Resources/Prompts/titles.3gp';
+					AppState.TITLES = '../Resources/Prompts/titles.webm';
 			if(session.connection.protocol.sip.requesturi != undefined &amp;&amp;
 			   session.connection.protocol.sip.requesturi['DUNGEON'])
 					AppState.DUNGEON = session.connection.protocol.sip.requesturi['DUNGEON'];
 			else
-					AppState.DUNGEON = '../Resources/Prompts/dungeon.3gp';
+					AppState.DUNGEON = '../Resources/Prompts/dungeon.webm';
 			if(session.connection.protocol.sip.requesturi != undefined &amp;&amp;
 			   session.connection.protocol.sip.requesturi['PRINCESS'])
 					AppState.PRINCESS = session.connection.protocol.sip.requesturi['PRINCESS'];
 			else
-					AppState.PRINCESS = '../Resources/Prompts/princess.3gp';
+					AppState.PRINCESS = '../Resources/Prompts/princess.webm';
 			if(session.connection.protocol.sip.requesturi != undefined &amp;&amp;
 			   session.connection.protocol.sip.requesturi['OGREFIGHTWIN'])
 					AppState.OGREFIGHTWIN = session.connection.protocol.sip.requesturi['OGREFIGHTWIN'];
 			else
-					AppState.OGREFIGHTWIN = '../Resources/Prompts/ogreFightWin.3gp';
+					AppState.OGREFIGHTWIN = '../Resources/Prompts/ogreFightWin.webm';
 			if(session.connection.protocol.sip.requesturi != undefined &amp;&amp;
 			   session.connection.protocol.sip.requesturi['GOBLINGETSWORD'])
 					AppState.GOBLINGETSWORD = session.connection.protocol.sip.requesturi['GOBLINGETSWORD'];
 			else
-					AppState.GOBLINGETSWORD = '../Resources/Prompts/goblinGetSword.3gp';
+					AppState.GOBLINGETSWORD = '../Resources/Prompts/goblinGetSword.webm';
 			if(session.connection.protocol.sip.requesturi != undefined &amp;&amp;
 			   session.connection.protocol.sip.requesturi['OGREFIGHTLOOSE'])
 					AppState.OGREFIGHTLOOSE = session.connection.protocol.sip.requesturi['OGREFIGHTLOOSE'];
 			else
-					AppState.OGREFIGHTLOOSE = '../Resources/Prompts/ogreFightLoose.3gp';
+					AppState.OGREFIGHTLOOSE = '../Resources/Prompts/ogreFightLoose.webm';
 			if(session.connection.protocol.sip.requesturi != undefined &amp;&amp;
 			   session.connection.protocol.sip.requesturi['PRINCE'])
 					AppState.PRINCE = session.connection.protocol.sip.requesturi['PRINCE'];
 			else
-					AppState.PRINCE = '../Resources/Prompts/prince.3gp';
+					AppState.PRINCE = '../Resources/Prompts/prince.webm';
 			if(session.connection.protocol.sip.requesturi != undefined &amp;&amp;
 			   session.connection.protocol.sip.requesturi['WARLOCK'])
 					AppState.WARLOCK = session.connection.protocol.sip.requesturi['WARLOCK'];
 			else
-					AppState.WARLOCK = '../Resources/Prompts/princeWins.3gp';
+					AppState.WARLOCK = '../Resources/Prompts/princeWins.webm';
 			AppState.Room1 = 'undefined';
 			
 			AppState.Room2 = 'undefined';
@@ -1162,7 +1162,7 @@ Now you have only two choices:
 	<form id="Assign4">
 		<block>
 			
-			<assign name="AppState.WARLOCK" expr="'../Resources/Prompts/princeLooses.3gp'" />	
+			<assign name="AppState.WARLOCK" expr="'../Resources/Prompts/princeLooses.webm'" />	
 			<goto next="#PrinceLoosesVideo" />
 		</block>
 	</form>
