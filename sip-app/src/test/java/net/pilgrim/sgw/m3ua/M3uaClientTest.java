@@ -1,0 +1,120 @@
+package net.pilgrim.sgw.m3ua;
+
+import net.pilgrim.sgw.asn1.tcap.TcapBerCodec;
+import net.pilgrim.sgw.m3ua.sccp.SccpCodec;
+import net.pilgrim.sgw.m3ua.sccp.SccpMessage;
+import net.pilgrim.sgw.model.TcapComponent;
+import net.pilgrim.sgw.model.TcapMessage;
+import net.pilgrim.sgw.model.TcapMessageType;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.ServerSocket;
+import java.net.Socket;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.*;
+
+import static org.junit.jupiter.api.Assertions.*;
+
+class M3uaClientTest {
+
+    private ServerSocket serverSocket;
+    private Thread serverThread;
+    private int port;
+    private volatile boolean running = true;
+
+    @BeforeEach
+    void setupServer() throws Exception {
+        serverSocket = new ServerSocket(0);
+        port = serverSocket.getLocalPort();
+        running = true;
+
+        serverThread = new Thread(() -> {
+            try {
+                Socket client = serverSocket.accept();
+                InputStream in = client.getInputStream();
+                OutputStream out = client.getOutputStream();
+
+                byte[] header = new byte[8];
+                while (running) {
+                    int r = in.read(header);
+                    if (r < 8) break;
+
+                    int len = ((header[4] & 0xFF) << 24) |
+                            ((header[5] & 0xFF) << 16) |
+                            ((header[6] & 0xFF) << 8) |
+                            (header[7] & 0xFF);
+
+                    byte[] full = new byte[len];
+                    System.arraycopy(header, 0, full, 0, 8);
+                    int remaining = len - 8;
+                    int readTotal = 0;
+                    while (readTotal < remaining) {
+                        int readBytes = in.read(full, 8 + readTotal, remaining - readTotal);
+                        if (readBytes < 0) break;
+                        readTotal += readBytes;
+                    }
+
+                    M3uaMessage received = M3uaCodec.decode(full);
+                    if (received.getMessageClass() == M3uaMessage.CLASS_ASPSM && received.getMessageType() == M3uaMessage.TYPE_ASPUP) {
+                        out.write(M3uaCodec.encode(M3uaMessage.aspUpAck()));
+                        out.flush();
+                    } else if (received.getMessageClass() == M3uaMessage.CLASS_ASPTM && received.getMessageType() == M3uaMessage.TYPE_ASPAC) {
+                        out.write(M3uaCodec.encode(M3uaMessage.aspActiveAck()));
+                        out.flush();
+                    } else if (received.getMessageClass() == M3uaMessage.CLASS_TRANSFER && received.getMessageType() == M3uaMessage.TYPE_DATA) {
+                        // Extract TCAP from SCCP
+                        byte[] protoData = received.findParameter(M3uaParameter.TAG_PROTOCOL_DATA).get().getValue();
+                        byte[] sccpBytes = new byte[protoData.length - 12];
+                        System.arraycopy(protoData, 12, sccpBytes, 0, sccpBytes.length);
+
+                        SccpMessage sccp = SccpCodec.decode(sccpBytes);
+                        TcapMessage begin = TcapBerCodec.decode(sccp.getUserData());
+
+                        // Simulate SCP response: TC_CONTINUE with Connect
+                        TcapComponent connectComp = TcapComponent.invoke(2, "connect", Map.of(
+                                "destinationRoutingAddress", "33140009999"
+                        ));
+                        TcapMessage continueResp = TcapMessage.continueDialogue("00000002", begin.getOtid(), List.of(connectComp));
+
+                        byte[] tcapResp = TcapBerCodec.encode(continueResp);
+                        SccpMessage sccpResp = SccpMessage.udt(146, 147, tcapResp);
+                        M3uaMessage dataResp = M3uaMessage.data(2, 1, 3, 2, 0, 0, SccpCodec.encode(sccpResp));
+
+                        out.write(M3uaCodec.encode(dataResp));
+                        out.flush();
+                    }
+                }
+                client.close();
+            } catch (Exception ignored) {}
+        });
+        serverThread.setDaemon(true);
+        serverThread.start();
+    }
+
+    @AfterEach
+    void tearDown() throws Exception {
+        running = false;
+        if (serverSocket != null) serverSocket.close();
+    }
+
+    @Test
+    void testM3uaHandshakeAndInitialDpExchange() throws Exception {
+        try (M3uaClient client = new M3uaClient("127.0.0.1", port)) {
+            client.start().get(3, TimeUnit.SECONDS);
+            assertEquals(M3uaClient.State.ACTIVE, client.getState());
+
+            CompletableFuture<TcapMessage> respFuture = client.sendInitialDp(1, "800123456", "33612345678");
+            TcapMessage resp = respFuture.get(3, TimeUnit.SECONDS);
+
+            assertNotNull(resp);
+            assertEquals(TcapMessageType.TC_CONTINUE, resp.getType());
+            assertEquals(1, resp.getComponents().size());
+            assertEquals("connect", resp.getComponents().get(0).getOperation());
+        }
+    }
+}

@@ -250,3 +250,105 @@ python3 demo/test-sgw.py --camel
 # Test over TCP transport
 python3 demo/test-sgw.py --transport tcp --camel
 ```
+
+---
+
+## 10. Seagull Simulator SCP Integration (TCAP over SIP & M3UA SIGTRAN)
+
+The Signalling Gateway supports interworking with an external **Seagull** simulator acting as an **SCP (Service Control Point)** using the container image `ghcr.io/net-pilgrim/seagull:sha-32b08b9`.
+
+### Supported Protocol Modes
+
+1. **TCAP over SIP (`ScpSipClient`)**:
+   - The Gateway sends an `INVITE` with JSON / BER `TC_begin` carrying `InitialDP` to Seagull on port `5080`.
+   - Seagull responds with `200 OK` carrying `tc_continue` and CAMEL `connect` or `playAnnouncement`.
+2. **M3UA / SS7 SIGTRAN (`M3uaClient`)**:
+   - RFC 4666 M3UA layer over SCTP (or TCP) on port `2905`.
+   - Performs `ASPUP` and `ASPAC` association handshake.
+   - Encapsulates ITU-T Q.773 binary ASN.1 BER TCAP dialogues in ITU-T Q.713 SCCP `UDT` (Unitdata) messages.
+
+### Configuration Properties
+
+In `sip-app/src/main/resources/application.properties`:
+
+```properties
+# External SCP (Seagull) Settings
+sgw.scp-enabled=true
+sgw.scp-protocol=SIP         # SIP or M3UA
+sgw.scp-target-uri=sip:scp@127.0.0.1:5080
+sgw.scp-m3ua-host=127.0.0.1
+sgw.scp-m3ua-port=2905
+sgw.scp-m3ua-transport=TCP    # TCP or SCTP
+sgw.scp-service-key=1
+sgw.scp-timeout-ms=3000
+```
+
+### Running the Seagull SCP Container
+
+```bash
+# Start via docker-compose
+docker compose -f demo/docker-compose.yml up -d seagull-scp
+
+# Run the test verification script
+python3 demo/test-scp.py --mode both
+```
+
+---
+
+## 11. Voice Call Interworking Driven by SCP PlayAnnouncement (PA)
+
+When a voice caller (SIP phone, softswitch, or test client) dials a service number (`sip:scp-call@...` or `sip:in-service@...`), the Signalling Gateway acts as the **SSP (Service Switching Point)**:
+1. Detects an IN trigger and sends an `InitialDP` to the **SCP (Seagull)**.
+2. The SCP returns a `PlayAnnouncement` (`pa`, opcode 47) instruction.
+3. The Gateway translates the SCP instruction into a SIP `302 Moved Temporarily` pointing to the built-in RFC 4240 NetAnn announcement service (`sip:annc@...;play=classpath:prompts/welcome.wav`).
+4. The caller follows the redirect, sends an `INVITE` to `annc`, and receives 20ms G.711 RTP audio streaming the announcement prompt.
+
+### Mermaid Call Flow: SCP-Driven Announcement Call
+
+```mermaid
+sequenceDiagram
+    autonumber
+    actor Caller as SIP Caller / Softphone
+    participant SGW as Signalling Gateway / SSP (sip-app)
+    participant SCP as Seagull Simulator (SCP)
+    participant NetAnn as NetAnn RFC 4240 (AnnouncementController)
+
+    Note over Caller, SGW: 1. Inbound Voice Call Trigger
+    Caller->>SGW: INVITE sip:scp-call@gateway (SDP Offer)
+    
+    Note over SGW, SCP: 2. IN Trigger -> TCAP Dialogue (InitialDP)
+    SGW->>SCP: TC_begin [InitialDP (serviceKey=1, called=scp-call, calling=caller)]
+    Note over SCP: Seagull matches scenario<br/>executes CAMEL service logic
+    SCP-->>SGW: TC_continue [PlayAnnouncement (msgId=101, text="Welcome...")]
+
+    Note over SGW, Caller: 3. Gateway drives call to Announcement
+    SGW->>Caller: 302 Moved Temporarily<br/>Contact: <sip:annc@gateway:port;play=classpath:prompts/welcome.wav><br/>X-SCP-Action: PlayAnnouncement
+    Caller->>SGW: ACK sip:scp-call@gateway
+
+    Note over Caller, NetAnn: 4. Caller connects to NetAnn Announcement
+    Caller->>NetAnn: INVITE sip:annc@gateway:port;play=classpath:prompts/welcome.wav (SDP Offer)
+    NetAnn-->>Caller: 100 Trying
+    NetAnn->>Caller: 200 OK (SDP Answer: audio 40000 RTP/AVP 0)
+    Caller->>NetAnn: ACK sip:annc@gateway:port
+
+    Note over NetAnn, Caller: 5. Live Audio Streaming over RTP
+    loop RTP Audio Streaming (20ms frames)
+        NetAnn-->>Caller: RTP Packets (G.711 PCMU / welcome.wav)
+    end
+
+    Note over Caller, NetAnn: 6. Call Teardown
+    Caller->>NetAnn: BYE sip:annc@gateway:port
+    NetAnn-->>Caller: 200 OK
+```
+
+### Running the Example SCP-Driven Call Demo
+
+```bash
+# Run the end-to-end example call
+python3 demo/test-scp-call.py
+
+# Run over TCP transport
+python3 demo/test-scp-call.py --transport tcp
+```
+
+

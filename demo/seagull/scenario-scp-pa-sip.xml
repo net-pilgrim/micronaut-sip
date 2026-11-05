@@ -1,0 +1,101 @@
+<?xml version="1.0" encoding="ISO-8859-1" ?>
+<scenario>
+  <counter>
+    <value name="cseq" init="1"/>
+  </counter>
+
+  <!-- 1. Wait for INVITE (TC_begin with InitialDP) from Signalling Gateway -->
+  <receive channel="channel-1">
+    <message>
+      <![CDATA[
+INVITE sip:scp@127.0.0.1:5080 SIP/2.0
+From: [field_from]
+To: [field_to]
+Call-ID: [field_call_id]
+CSeq: [field_cseq] INVITE
+Content-Type: application/json
+Content-Length: [len]
+
+[body]
+]]>
+    </message>
+    <action>
+      <store name="call-id" entity="Call-ID"/>
+      <store name="from-header" entity="From"/>
+      <store name="via-header" entity="Via"/>
+      <store name="cseq-header" entity="CSeq"/>
+    </action>
+  </receive>
+
+  <!-- 2. Respond 200 OK (TC_continue with CAMEL PlayAnnouncement operation) -->
+  <send channel="channel-1">
+    <message>
+      <![CDATA[
+SIP/2.0 200 OK
+Via: $(via-header)
+From: $(from-header)
+To: <sip:scp@127.0.0.1:5080>;tag=seagull-scp-pa-01
+Call-ID: $(call-id)
+CSeq: $(cseq-header)
+Contact: <sip:scp@127.0.0.1:5080>
+Content-Type: application/json
+Content-Length: [len]
+
+{
+  "type": "tc_continue",
+  "otid": "scp-tx-pa-8801",
+  "dtid": "client-tx-001",
+  "components": [
+    {
+      "type": "invoke",
+      "invokeId": 1,
+      "operation": "playAnnouncement",
+      "parameters": {
+        "messageId": 101,
+        "announcementText": "Welcome to our customer portal. Please stay on the line.",
+        "numberOfLoops": 1,
+        "duration": 10,
+        "requestAnnouncementComplete": true
+      },
+      "berHex": "301e800101820a913361234567f8830a813369876543f2"
+    }
+  ]
+}
+]]>
+    </message>
+  </send>
+
+  <!-- 3. Receive ACK confirming dialogue setup -->
+  <receive channel="channel-1">
+    <message>
+      <![CDATA[
+ACK sip:scp@127.0.0.1:5080 SIP/2.0
+Call-ID: $(call-id)
+]]>
+    </message>
+  </receive>
+
+  <!-- 4. Receive BYE (TC_end) from Gateway once announcement finishes -->
+  <receive channel="channel-1">
+    <message>
+      <![CDATA[
+BYE sip:scp@127.0.0.1:5080 SIP/2.0
+Call-ID: $(call-id)
+]]>
+    </message>
+  </receive>
+
+  <!-- 5. 200 OK to BYE -->
+  <send channel="channel-1">
+    <message>
+      <![CDATA[
+SIP/2.0 200 OK
+Via: $(via-header)
+From: $(from-header)
+To: <sip:scp@127.0.0.1:5080>;tag=seagull-scp-pa-01
+Call-ID: $(call-id)
+Content-Length: 0
+]]>
+    </message>
+  </send>
+</scenario>

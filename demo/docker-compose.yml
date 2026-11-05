@@ -36,3 +36,22 @@ services:
       - MISTRAL_AUDIO_API_KEY=${MISTRAL_AUDIO_API_KEY:-}
       - JAVA_TOOL_OPTIONS=-Djava.net.preferIPv4Stack=true
       - LOG_LEVEL=INFO
+
+  # Seagull Simulator acting as an SCP (Service Control Point)
+  seagull-scp:
+    image: ghcr.io/net-pilgrim/seagull:sha-32b08b9
+    container_name: demo-seagull-scp
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./seagull:/opt/seagull/scenario:ro
+    working_dir: /opt/seagull/scenario
+    # Default scenario: TCAP over SIP (port 5080)
+    command: [
+      "seagull",
+      "-conf", "/opt/seagull/scenario/conf-sip.xml",
+      "-scen", "/opt/seagull/scenario/scenario-scp-sip.xml",
+      "-llevel", "ET"
+    ]
+    depends_on:
+      - sip-app

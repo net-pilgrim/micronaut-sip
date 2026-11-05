@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="ISO-8859-1" ?>
+<configuration name="Seagull SCP Server (TCAP over SIP)">
+  <define entity="transport"
+          name="trans-ip-1"
+          file="libtrans_ip.so">
+  </define>
+
+  <define entity="channel"
+          name="channel-1"
+          transport="trans-ip-1">
+    <param name="type" value="server"/>
+    <param name="ip" value="0.0.0.0"/>
+    <param name="port" value="5080"/>
+    <param name="transport-protocol" value="udp"/>
+  </define>
+</configuration>

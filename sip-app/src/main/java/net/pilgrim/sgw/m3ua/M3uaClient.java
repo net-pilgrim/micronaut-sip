@@ -1,0 +1,338 @@
+package net.pilgrim.sgw.m3ua;
+
+import net.pilgrim.sgw.asn1.inap.InapCamelCodec;
+import net.pilgrim.sgw.asn1.tcap.TcapBerCodec;
+import net.pilgrim.sgw.m3ua.sccp.SccpCodec;
+import net.pilgrim.sgw.m3ua.sccp.SccpMessage;
+import net.pilgrim.sgw.model.TcapComponent;
+import net.pilgrim.sgw.model.TcapMessage;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import java.io.Closeable;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.nio.ByteBuffer;
+import java.util.*;
+import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+
+/**
+ * M3UA (RFC 4666) Client supporting SCTP and TCP connections.
+ * Communicates with an SS7/SIGTRAN SCP (e.g. Seagull) by encapsulating TCAP dialogues into SCCP UDT and M3UA DATA.
+ */
+public class M3uaClient implements Closeable {
+
+    private static final Logger LOG = LoggerFactory.getLogger(M3uaClient.class);
+
+    public enum Transport {
+        SCTP,
+        TCP
+    }
+
+    public enum State {
+        DOWN,
+        INACTIVE,
+        ACTIVE,
+        CLOSED
+    }
+
+    private final String host;
+    private final int port;
+    private final Transport transport;
+    private final int opc;
+    private final int dpc;
+    private final int callingSsn;
+    private final int calledSsn;
+
+    private volatile State state = State.DOWN;
+    private Socket tcpSocket;
+    private Object sctpChannel; // com.sun.nio.sctp.SctpChannel if used
+    private OutputStream outputStream;
+    private InputStream inputStream;
+    private Thread workerThread;
+    private final AtomicBoolean running = new AtomicBoolean(false);
+
+    private final CompletableFuture<Void> aspUpFuture = new CompletableFuture<>();
+    private final CompletableFuture<Void> aspActiveFuture = new CompletableFuture<>();
+
+    private final Map<String, CompletableFuture<TcapMessage>> pendingTransactions = new ConcurrentHashMap<>();
+    private final AtomicInteger txCounter = new AtomicInteger(1);
+
+    public M3uaClient(String host, int port) {
+        this(host, port, Transport.TCP, 1, 2, SccpMessage.SSN_CAP_SSF, SccpMessage.SSN_CAP_SCF);
+    }
+
+    public M3uaClient(String host, int port, Transport transport, int opc, int dpc, int callingSsn, int calledSsn) {
+        this.host = host;
+        this.port = port;
+        this.transport = transport;
+        this.opc = opc;
+        this.dpc = dpc;
+        this.callingSsn = callingSsn;
+        this.calledSsn = calledSsn;
+    }
+
+    /**
+     * Connects to the remote M3UA peer and completes ASPUP / ASPAC handshake.
+     */
+    public synchronized CompletableFuture<Void> start() {
+        if (state == State.ACTIVE || state == State.INACTIVE) {
+            return CompletableFuture.completedFuture(null);
+        }
+
+        CompletableFuture<Void> readyFuture = new CompletableFuture<>();
+
+        try {
+            if (transport == Transport.SCTP) {
+                tryConnectSctp();
+            } else {
+                connectTcp();
+            }
+
+            running.set(true);
+            workerThread = new Thread(this::receiveLoop, "m3ua-worker-" + port);
+            workerThread.setDaemon(true);
+            workerThread.start();
+
+            // Initiate ASPUP
+            LOG.info("Sending M3UA ASPUP to {}:{}", host, port);
+            sendRaw(M3uaCodec.encode(M3uaMessage.aspUp()));
+
+            // Chain handshake: ASPUP_ACK -> send ASPAC -> ASPAC_ACK -> ready
+            aspUpFuture.thenCompose(v -> {
+                LOG.info("Received ASPUP_ACK. Sending M3UA ASPAC (Active, Override) to {}:{}", host, port);
+                state = State.INACTIVE;
+                sendRaw(M3uaCodec.encode(M3uaMessage.aspActive(1)));
+                return aspActiveFuture;
+            }).thenRun(() -> {
+                state = State.ACTIVE;
+                LOG.info("M3UA Association ACTIVE with {}:{}", host, port);
+                readyFuture.complete(null);
+            }).exceptionally(ex -> {
+                readyFuture.completeExceptionally(ex);
+                return null;
+            });
+
+        } catch (Exception e) {
+            readyFuture.completeExceptionally(e);
+        }
+
+        return readyFuture;
+    }
+
+    private void connectTcp() throws Exception {
+        LOG.info("Connecting M3UA over TCP to {}:{}", host, port);
+        tcpSocket = new Socket();
+        tcpSocket.connect(new InetSocketAddress(host, port), 5000);
+        tcpSocket.setTcpNoDelay(true);
+        outputStream = tcpSocket.getOutputStream();
+        inputStream = tcpSocket.getInputStream();
+    }
+
+    @SuppressWarnings("unchecked")
+    private void tryConnectSctp() throws Exception {
+        try {
+            Class<?> channelClass = Class.forName("com.sun.nio.sctp.SctpChannel");
+            java.lang.reflect.Method openMethod = channelClass.getMethod("open");
+            sctpChannel = openMethod.invoke(null);
+            java.lang.reflect.Method connectMethod = channelClass.getMethod("connect", java.net.SocketAddress.class);
+            connectMethod.invoke(sctpChannel, new InetSocketAddress(host, port));
+            LOG.info("Connected M3UA over native SCTP to {}:{}", host, port);
+        } catch (Throwable t) {
+            LOG.warn("Native SCTP not available ({}), falling back to TCP transport", t.getMessage());
+            connectTcp();
+        }
+    }
+
+    private synchronized void sendRaw(byte[] bytes) {
+        try {
+            if (sctpChannel != null) {
+                Class<?> channelClass = sctpChannel.getClass();
+                Class<?> messageInfoClass = Class.forName("com.sun.nio.sctp.MessageInfo");
+                java.lang.reflect.Method createOutgoingMethod = messageInfoClass.getMethod("createOutgoing", java.net.SocketAddress.class, int.class);
+                Object msgInfo = createOutgoingMethod.invoke(null, null, 0);
+
+                // Set PPI = 3 (M3UA)
+                java.lang.reflect.Method ppiMethod = messageInfoClass.getMethod("payloadProtocolID", int.class);
+                ppiMethod.invoke(msgInfo, 3);
+
+                java.lang.reflect.Method sendMethod = channelClass.getMethod("send", ByteBuffer.class, messageInfoClass);
+                sendMethod.invoke(sctpChannel, ByteBuffer.wrap(bytes), msgInfo);
+            } else if (outputStream != null) {
+                outputStream.write(bytes);
+                outputStream.flush();
+            }
+        } catch (Exception e) {
+            LOG.error("Failed to send M3UA message: {}", e.getMessage(), e);
+        }
+    }
+
+    private void receiveLoop() {
+        byte[] headerBuf = new byte[M3uaCodec.HEADER_LENGTH];
+        try {
+            while (running.get()) {
+                if (inputStream != null) {
+                    readFully(inputStream, headerBuf);
+                    int length = ((headerBuf[4] & 0xFF) << 24) |
+                            ((headerBuf[5] & 0xFF) << 16) |
+                            ((headerBuf[6] & 0xFF) << 8) |
+                            (headerBuf[7] & 0xFF);
+
+                    if (length < M3uaCodec.HEADER_LENGTH) {
+                        break;
+                    }
+
+                    byte[] fullMsg = new byte[length];
+                    System.arraycopy(headerBuf, 0, fullMsg, 0, M3uaCodec.HEADER_LENGTH);
+                    readFully(inputStream, fullMsg, M3uaCodec.HEADER_LENGTH, length - M3uaCodec.HEADER_LENGTH);
+
+                    handleIncoming(M3uaCodec.decode(fullMsg));
+                } else if (sctpChannel != null) {
+                    ByteBuffer buf = ByteBuffer.allocate(65535);
+                    Class<?> channelClass = sctpChannel.getClass();
+                    java.lang.reflect.Method receiveMethod = channelClass.getMethod("receive", ByteBuffer.class, Object.class, com.sun.nio.sctp.NotificationHandler.class);
+                    Object msgInfo = receiveMethod.invoke(sctpChannel, buf, null, null);
+                    if (msgInfo == null) break;
+                    buf.flip();
+                    byte[] data = new byte[buf.remaining()];
+                    buf.get(data);
+                    handleIncoming(M3uaCodec.decode(data));
+                }
+            }
+        } catch (Exception e) {
+            if (running.get()) {
+                LOG.error("M3UA receive loop terminated: {}", e.getMessage());
+            }
+        } finally {
+            close();
+        }
+    }
+
+    private void readFully(InputStream in, byte[] buf) throws Exception {
+        readFully(in, buf, 0, buf.length);
+    }
+
+    private void readFully(InputStream in, byte[] buf, int offset, int len) throws Exception {
+        int read = 0;
+        while (read < len) {
+            int r = in.read(buf, offset + read, len - read);
+            if (r < 0) throw new java.io.EOFException("Premature EOF reading M3UA frame");
+            read += r;
+        }
+    }
+
+    private void handleIncoming(M3uaMessage msg) {
+        LOG.debug("Received M3UA message: class={}, type={}", msg.getMessageClass(), msg.getMessageType());
+
+        // ASPSM
+        if (msg.getMessageClass() == M3uaMessage.CLASS_ASPSM) {
+            if (msg.getMessageType() == M3uaMessage.TYPE_ASPUP_ACK) {
+                aspUpFuture.complete(null);
+            } else if (msg.getMessageType() == M3uaMessage.TYPE_BEAT) {
+                sendRaw(M3uaCodec.encode(M3uaMessage.beatAck()));
+            }
+        }
+        // ASPTM
+        else if (msg.getMessageClass() == M3uaMessage.CLASS_ASPTM) {
+            if (msg.getMessageType() == M3uaMessage.TYPE_ASPAC_ACK) {
+                aspActiveFuture.complete(null);
+            }
+        }
+        // TRANSFER (DATA)
+        else if (msg.getMessageClass() == M3uaMessage.CLASS_TRANSFER && msg.getMessageType() == M3uaMessage.TYPE_DATA) {
+            msg.findParameter(M3uaParameter.TAG_PROTOCOL_DATA).ifPresent(param -> {
+                byte[] protoData = param.getValue();
+                if (protoData.length > 12) {
+                    byte[] sccpBytes = new byte[protoData.length - 12];
+                    System.arraycopy(protoData, 12, sccpBytes, 0, sccpBytes.length);
+                    try {
+                        SccpMessage sccp = SccpCodec.decode(sccpBytes);
+                        TcapMessage tcap = TcapBerCodec.decode(sccp.getUserData());
+                        dispatchTcapResponse(tcap);
+                    } catch (Exception e) {
+                        LOG.warn("Failed decoding SCCP/TCAP payload from M3UA DATA: {}", e.getMessage());
+                    }
+                }
+            });
+        }
+    }
+
+    private void dispatchTcapResponse(TcapMessage tcap) {
+        String dtid = tcap.getDtid();
+        if (dtid != null) {
+            CompletableFuture<TcapMessage> future = pendingTransactions.remove(dtid);
+            if (future != null) {
+                future.complete(tcap);
+                return;
+            }
+        }
+
+        // Fallback: match first pending
+        if (!pendingTransactions.isEmpty()) {
+            String firstKey = pendingTransactions.keySet().iterator().next();
+            CompletableFuture<TcapMessage> future = pendingTransactions.remove(firstKey);
+            if (future != null) {
+                future.complete(tcap);
+            }
+        }
+    }
+
+    /**
+     * Sends a CAMEL InitialDP query to the SCP over M3UA/SCCP/TCAP.
+     */
+    public CompletableFuture<TcapMessage> sendInitialDp(int serviceKey, String calledParty, String callingParty) {
+        String otid = String.format("%08x", txCounter.getAndIncrement());
+
+        TcapComponent idpComp = TcapComponent.invoke(1, "initialDP", Map.of(
+                "serviceKey", serviceKey,
+                "calledPartyNumber", calledParty,
+                "callingPartyNumber", callingParty
+        ));
+
+        TcapMessage begin = TcapMessage.begin(otid, "cap-gsmSSF-to-gsmSCF-AC", List.of(idpComp));
+        return sendTcap(begin);
+    }
+
+    /**
+     * Sends a TcapMessage over M3UA.
+     */
+    public CompletableFuture<TcapMessage> sendTcap(TcapMessage message) {
+        CompletableFuture<TcapMessage> responseFuture = new CompletableFuture<>();
+        String txId = message.getOtid() != null ? message.getOtid() : message.getDtid();
+        if (txId != null) {
+            pendingTransactions.put(txId, responseFuture);
+        }
+
+        byte[] tcapBytes = TcapBerCodec.encode(message);
+        SccpMessage sccp = SccpMessage.udt(callingSsn, calledSsn, tcapBytes);
+        byte[] sccpBytes = SccpCodec.encode(sccp);
+        M3uaMessage m3uaData = M3uaMessage.data(opc, dpc, 3, 2, 0, 0, sccpBytes);
+
+        sendRaw(M3uaCodec.encode(m3uaData));
+        return responseFuture;
+    }
+
+    public State getState() {
+        return state;
+    }
+
+    @Override
+    public void close() {
+        if (!running.compareAndSet(true, false)) {
+            return;
+        }
+        state = State.CLOSED;
+        try {
+            if (tcpSocket != null) tcpSocket.close();
+            if (sctpChannel != null) {
+                Class<?> channelClass = sctpChannel.getClass();
+                java.lang.reflect.Method closeMethod = channelClass.getMethod("close");
+                closeMethod.invoke(sctpChannel);
+            }
+        } catch (Exception ignored) {}
+    }
+}

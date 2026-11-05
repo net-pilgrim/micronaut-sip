@@ -68,6 +68,7 @@ In Linphone's top search / dial bar, enter any of the following URIs and click *
 | Service | Dial URI | Expected Flow |
 |---|---|---|
 | **NetAnn Announcement** | `sip:annc@127.0.0.1:5080;transport=tcp` | Plays 440 Hz audio announcement via NetAnn and hangs up |
+| **SCP Announcement Call** | `sip:scp-call@127.0.0.1:5080;transport=tcp` | Triggers SCP InitialDP, receives PlayAnnouncement, redirects to NetAnn |
 | **Early Media Demo** | `sip:early-media@127.0.0.1:5080;transport=tcp` | Sends `183 Session Progress` with early media ringback before answer |
 | **Voicemail Mailbox** | `sip:mailbox@127.0.0.1:5080;transport=tcp` | Connects interactive voicemail greeting |
 | **General Call** | `sip:alice@127.0.0.1:5080;transport=tcp` | Sends `180 Ringing`, followed by `200 OK` answer |
@@ -269,5 +270,44 @@ python3 demo/test-mailbox.py --mode cancel
 # Test with a specific user mailbox (e.g. alice+mailbox)
 python3 demo/test-mailbox.py --mailbox-user alice+mailbox
 ```
+
+---
+
+## 7. Seagull Simulator SCP Testing (TCAP-over-SIP, M3UA & PlayAnnouncement)
+
+The demo environment includes integration with the Seagull simulator acting as an **SCP (Service Control Point)** using the container image `ghcr.io/net-pilgrim/seagull:sha-32b08b9`.
+
+### Starting the Seagull SCP Container
+
+```bash
+# Start the Seagull SCP container via docker-compose
+docker compose -f demo/docker-compose.yml up -d seagull-scp
+```
+
+### Running the Tests
+
+1. **Protocol Verification (`test-scp.py`)**:
+   Tests both TCAP over SIP (port `5080`) and M3UA SIGTRAN (port `2905`):
+   ```bash
+   # Test both SIP and M3UA
+   python3 demo/test-scp.py --mode both
+
+   # Test TCAP-over-SIP specifically
+   python3 demo/test-scp.py --mode sip --scp-port 5080
+
+   # Test M3UA SIGTRAN specifically
+   python3 demo/test-scp.py --mode m3ua --m3ua-port 2905
+   ```
+
+2. **SCP-Driven Voice Call with PlayAnnouncement (`test-scp-call.py`)**:
+   Executes an end-to-end voice call where the SCP instructs the gateway via `PlayAnnouncement` (PA), and the gateway connects the caller to NetAnn RTP audio streaming:
+   ```bash
+   # Run the SCP PlayAnnouncement call demo
+   python3 demo/test-scp-call.py
+
+   # Over TCP transport
+   python3 demo/test-scp-call.py --transport tcp
+   ```
+
 
 

@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="ISO-8859-1" ?>
+<scenario>
+  <!-- 1. Receive ASPUP from Gateway -->
+  <receive channel="channel-1">
+    <message name="ASPUP">
+    </message>
+  </receive>
+
+  <!-- 2. Send ASPUP_ACK -->
+  <send channel="channel-1">
+    <message name="ASPUP_ACK">
+    </message>
+  </send>
+
+  <!-- 3. Receive ASPAC (Active) -->
+  <receive channel="channel-1">
+    <message name="ASPAC">
+    </message>
+  </receive>
+
+  <!-- 4. Send ASPAC_ACK -->
+  <send channel="channel-1">
+    <message name="ASPAC_ACK">
+    </message>
+  </send>
+
+  <!-- 5. Receive DATA carrying InitialDP -->
+  <receive channel="channel-1">
+    <message name="DATA">
+    </message>
+  </receive>
+
+  <!-- 6. Send DATA carrying PlayAnnouncement (opcode 47) -->
+  <send channel="channel-1">
+    <message name="DATA">
+      <!-- M3UA Class 1, Type 1 with SCCP UDT and TCAP CONTINUE (PlayAnnouncement) -->
+    </message>
+  </send>
+</scenario>

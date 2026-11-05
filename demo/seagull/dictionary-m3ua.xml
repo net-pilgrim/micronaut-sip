@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<dictionary protocol="M3UA">
+  <header name="M3UA" length="8" type="message-type">
+    <field name="version" type="number" size="1"> </field>
+    <field name="reserved" type="number" size="1"> </field>
+    <field name="message-class" type="number" size="1"> </field>
+    <field name="message-type" type="number" size="1"> </field>
+    <field name="message-length" type="number" size="4"> </field>
+  </header>
+
+  <body name="body">
+    <field name="parameter-tag" type="number" size="2"> </field>
+    <field name="parameter-length" type="number" size="2"> </field>
+    <field name="parameter-value" type="string"> </field>
+  </body>
+
+  <dictionary-parameter>
+    <parameter name="Network-Appearance" value="512"/>
+    <parameter name="Protocol-Data" value="528"/>
+    <parameter name="Routing-Context" value="6"/>
+    <parameter name="Traffic-Mode-Type" value="17"/>
+    <parameter name="Error-Code" value="12"/>
+    <parameter name="Status" value="13"/>
+    <parameter name="ASP-Identifier" value="530"/>
+  </dictionary-parameter>
+</dictionary>

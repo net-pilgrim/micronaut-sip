@@ -47,18 +47,21 @@ public class SignallingGatewayController {
     private final TcapJsonCodec tcapJsonCodec;
     private final SignallingGatewayConfiguration config;
     private final SipNettyServer sipServer;
+    private final net.pilgrim.sgw.scp.ScpService scpService;
 
     @Inject
     public SignallingGatewayController(TcapDialogueManager dialogueManager,
                                        TcapSimulationHandler simulationHandler,
                                        TcapJsonCodec tcapJsonCodec,
                                        @Nullable SignallingGatewayConfiguration config,
-                                       @Nullable SipNettyServer sipServer) {
+                                       @Nullable SipNettyServer sipServer,
+                                       @Nullable net.pilgrim.sgw.scp.ScpService scpService) {
         this.dialogueManager = dialogueManager;
         this.simulationHandler = simulationHandler;
         this.tcapJsonCodec = tcapJsonCodec != null ? tcapJsonCodec : new TcapJsonCodec();
         this.config = config != null ? config : new SignallingGatewayConfiguration();
         this.sipServer = sipServer;
+        this.scpService = scpService;
     }
 
     // ==========================================
@@ -79,6 +82,22 @@ public class SignallingGatewayController {
                                           @SipBody String body,
                                           SipSession session) {
         return handleInvite(request, callId, body, session);
+    }
+
+    @OnInvite("scp-call")
+    public Mono<SipResponse> onScpCallInvite(SipRequest request,
+                                             @SipCallId String callId,
+                                             @SipBody String body,
+                                             SipSession session) {
+        return handleScpVoiceCall(request, callId, body, session);
+    }
+
+    @OnInvite("in-service")
+    public Mono<SipResponse> onInServiceInvite(SipRequest request,
+                                               @SipCallId String callId,
+                                               @SipBody String body,
+                                               SipSession session) {
+        return handleScpVoiceCall(request, callId, body, session);
     }
 
     private Mono<SipResponse> handleInvite(SipRequest request,
@@ -126,56 +145,197 @@ public class SignallingGatewayController {
         );
         dialogueSession.recordMessage(tcapMsg);
 
-        // Process components through simulation engine
-        List<TcapComponent> respComponents = simulationHandler.processComponents(tcapMsg.getComponents(), dialogueSession);
-
-        // Check if simulation requested an abort
-        boolean abortRequested = tcapMsg.getComponents().stream()
-                .anyMatch(c -> c.getParameters() != null && Boolean.TRUE.equals(c.getParameters().get("simulateAbort")));
-
-        TcapMessage responseMsg;
-        if (abortRequested) {
-            dialogueManager.abortSession(callId, "simulatedAbort");
-            responseMsg = TcapMessage.abort(dialogueSession.getServerDtid(), "simulatedAbort", "user");
+        // Process components through external SCP if configured, else simulation engine
+        Mono<List<TcapComponent>> componentsMono;
+        if (config.isScpEnabled() && scpService != null) {
+            String called = extractParam(tcapMsg, "calledPartyNumber", "33612345678");
+            String calling = extractParam(tcapMsg, "callingPartyNumber", "33698765432");
+            int sk = extractIntParam(tcapMsg, "serviceKey", config.getScpServiceKey());
+            componentsMono = scpService.queryScp(sk, called, calling)
+                    .map(TcapMessage::getComponents)
+                    .defaultIfEmpty(simulationHandler.processComponents(tcapMsg.getComponents(), dialogueSession))
+                    .onErrorResume(e -> {
+                        LOG.warn("External SCP query failed ({}), falling back to local simulation", e.getMessage());
+                        return Mono.just(simulationHandler.processComponents(tcapMsg.getComponents(), dialogueSession));
+                    });
         } else {
-            responseMsg = TcapMessage.continueDialogue(
-                    dialogueSession.getServerDtid(),
-                    dialogueSession.getClientOtid(),
-                    respComponents
-            );
-            responseMsg.setDialogue(new TcapDialoguePortion(appContext));
-        }
-        dialogueSession.recordMessage(responseMsg);
-
-        String contactUri = buildContactUri(request, "sgw");
-        String responseJson = tcapJsonCodec.encode(responseMsg);
-
-        SipResponse ok = SipResponse.ok(request, responseJson, "application/json");
-        ok.getHeaders().setContact(contactUri);
-        ok.getHeaders().setContentType("application/json");
-        ok.getHeaders().set("X-TCAP-Session-ID", dialogueSession.getDialogueId());
-        ok.getHeaders().set("X-TCAP-Server-DTID", dialogueSession.getServerDtid());
-
-        dialogueSession.setOriginalOk(ok);
-
-        if (session != null) {
-            session.handleInvite(request, null);
-            session.setState(SipSession.State.EARLY);
-            session.setAttribute("originalInvite", request);
-            session.setAttribute("originalOk", ok);
-            session.setAttribute("tcapSession", dialogueSession);
+            componentsMono = Mono.just(simulationHandler.processComponents(tcapMsg.getComponents(), dialogueSession));
         }
 
-        // Check if client requested server-initiated INFO push
-        boolean clientPushRequested = request.getHeaders().contains("X-TCAP-Server-Push")
-                || "info".equalsIgnoreCase(request.getHeaders().get("X-TCAP-Delivery"))
-                || config.getDeliveryMode() == SignallingGatewayConfiguration.DeliveryMode.SERVER_INFO;
+        return componentsMono.map(respComponents -> {
+            // Check if simulation requested an abort
+            boolean abortRequested = tcapMsg.getComponents().stream()
+                    .anyMatch(c -> c.getParameters() != null && Boolean.TRUE.equals(c.getParameters().get("simulateAbort")));
 
-        if (clientPushRequested && !abortRequested) {
-            dialogueSession.setAttribute("pendingServerPush", true);
+            TcapMessage responseMsg;
+            if (abortRequested) {
+                dialogueManager.abortSession(callId, "simulatedAbort");
+                responseMsg = TcapMessage.abort(dialogueSession.getServerDtid(), "simulatedAbort", "user");
+            } else {
+                responseMsg = TcapMessage.continueDialogue(
+                        dialogueSession.getServerDtid(),
+                        dialogueSession.getClientOtid(),
+                        respComponents
+                );
+                responseMsg.setDialogue(new TcapDialoguePortion(appContext));
+            }
+            dialogueSession.recordMessage(responseMsg);
+
+            String contactUri = buildContactUri(request, "sgw");
+            String responseJson = tcapJsonCodec.encode(responseMsg);
+
+            SipResponse ok = SipResponse.ok(request, responseJson, "application/json");
+            ok.getHeaders().setContact(contactUri);
+            ok.getHeaders().setContentType("application/json");
+            ok.getHeaders().set("X-TCAP-Session-ID", dialogueSession.getDialogueId());
+            ok.getHeaders().set("X-TCAP-Server-DTID", dialogueSession.getServerDtid());
+
+            dialogueSession.setOriginalOk(ok);
+
+            if (session != null) {
+                session.handleInvite(request, null);
+                session.setState(SipSession.State.EARLY);
+                session.setAttribute("originalInvite", request);
+                session.setAttribute("originalOk", ok);
+                session.setAttribute("tcapSession", dialogueSession);
+            }
+
+            // Check if client requested server-initiated INFO push
+            boolean clientPushRequested = request.getHeaders().contains("X-TCAP-Server-Push")
+                    || "info".equalsIgnoreCase(request.getHeaders().get("X-TCAP-Delivery"))
+                    || config.getDeliveryMode() == SignallingGatewayConfiguration.DeliveryMode.SERVER_INFO;
+
+            if (clientPushRequested && !abortRequested) {
+                dialogueSession.setAttribute("pendingServerPush", true);
+            }
+
+            return ok;
+        });
+    }
+
+    private String extractParam(TcapMessage msg, String key, String defaultVal) {
+        if (msg == null || msg.getComponents() == null) return defaultVal;
+        for (TcapComponent c : msg.getComponents()) {
+            if (c.getParameters() != null && c.getParameters().containsKey(key)) {
+                return Objects.toString(c.getParameters().get(key), defaultVal);
+            }
+        }
+        return defaultVal;
+    }
+
+    private int extractIntParam(TcapMessage msg, String key, int defaultVal) {
+        if (msg == null || msg.getComponents() == null) return defaultVal;
+        for (TcapComponent c : msg.getComponents()) {
+            if (c.getParameters() != null && c.getParameters().get(key) instanceof Number n) {
+                return n.intValue();
+            }
+        }
+        return defaultVal;
+    }
+
+    private Mono<SipResponse> handleScpVoiceCall(SipRequest request,
+                                                 String callId,
+                                                 String body,
+                                                 SipSession session) {
+        LOG.info("Received SCP Voice Call trigger for Call-ID: {} from: {} to: {}", callId, request.getFrom(), request.getTo());
+
+        String calledNumber = extractUserFromUri(request.getTo());
+        String callingNumber = extractUserFromUri(request.getFrom());
+        int serviceKey = config.getScpServiceKey();
+
+        Mono<TcapMessage> scpResponseMono;
+        if (config.isScpEnabled() && scpService != null) {
+            scpResponseMono = scpService.queryScp(serviceKey, calledNumber, callingNumber)
+                    .defaultIfEmpty(createMockScpPlayAnnouncement(serviceKey, calledNumber))
+                    .onErrorResume(e -> {
+                        LOG.warn("External SCP query failed ({}), falling back to simulated announcement", e.getMessage());
+                        return Mono.just(createMockScpPlayAnnouncement(serviceKey, calledNumber));
+                    });
+        } else {
+            scpResponseMono = Mono.just(createMockScpPlayAnnouncement(serviceKey, calledNumber));
         }
 
-        return Mono.just(ok);
+        return scpResponseMono.map(scpMsg -> {
+            net.pilgrim.sgw.scp.ScpService.ScpInstruction instruction = scpService != null
+                    ? scpService.parseInstruction(scpMsg)
+                    : new net.pilgrim.sgw.scp.ScpService.ScpInstruction(net.pilgrim.sgw.scp.ScpService.ScpInstruction.Action.PLAY_ANNOUNCEMENT, "101", 101);
+
+            LOG.info("Processing SCP instruction: action={}, target={}, code={} for Call-ID: {}",
+                    instruction.action(), instruction.target(), instruction.code(), callId);
+
+            switch (instruction.action()) {
+                case PLAY_ANNOUNCEMENT -> {
+                    String playPrompt = "classpath:prompts/welcome.wav";
+                    if (instruction.code() > 0 && instruction.code() < 100) {
+                        playPrompt = "builtin:tone:440,2000";
+                    }
+                    String anncTarget = buildAnncRedirectUri(request, playPrompt);
+                    SipResponse redirect = request.createResponse(302, "Moved Temporarily");
+                    redirect.getHeaders().setContact(anncTarget);
+                    redirect.getHeaders().set("X-SCP-Action", "PlayAnnouncement");
+                    redirect.getHeaders().set("X-SCP-Message-ID", String.valueOf(instruction.code()));
+                    return redirect;
+                }
+                case CONNECT -> {
+                    String connectTarget = buildConnectRedirectUri(request, instruction.target());
+                    SipResponse redirect = request.createResponse(302, "Moved Temporarily");
+                    redirect.getHeaders().setContact(connectTarget);
+                    redirect.getHeaders().set("X-SCP-Action", "Connect");
+                    redirect.getHeaders().set("X-SCP-Destination", instruction.target());
+                    return redirect;
+                }
+                case RELEASE_CALL -> {
+                    SipResponse decline = request.createResponse(603, "Decline");
+                    decline.getHeaders().set("X-SCP-Action", "ReleaseCall");
+                    decline.getHeaders().set("Reason", "Q.850;cause=" + instruction.code() + ";text=\"SCP ReleaseCall\"");
+                    return decline;
+                }
+                default -> {
+                    SipResponse ok = request.createResponse(200, "OK");
+                    ok.getHeaders().set("X-SCP-Action", "Continue");
+                    return ok;
+                }
+            }
+        });
+    }
+
+    private TcapMessage createMockScpPlayAnnouncement(int serviceKey, String calledNumber) {
+        TcapComponent paComp = TcapComponent.invoke(1, "playAnnouncement", Map.of(
+                "messageId", 101,
+                "announcementText", "Welcome to the service",
+                "numberOfLoops", 1,
+                "duration", 10,
+                "requestAnnouncementComplete", true
+        ));
+        return TcapMessage.continueDialogue("scp-mock-01", "ssp-call-01", List.of(paComp));
+    }
+
+    private String extractUserFromUri(String header) {
+        if (header == null) return "unknown";
+        int start = header.indexOf("sip:");
+        if (start != -1) {
+            int at = header.indexOf("@", start);
+            if (at != -1) {
+                return header.substring(start + 4, at);
+            }
+        }
+        return header;
+    }
+
+    private String buildAnncRedirectUri(SipRequest request, String playPrompt) {
+        String host = request.getRemoteAddress() != null && request.getRemoteAddress().getHostString() != null
+                ? request.getRemoteAddress().getHostString()
+                : "127.0.0.1";
+        int port = sipServer != null ? sipServer.getPort() : 5060;
+        return "<sip:annc@" + host + ":" + port + ";play=" + playPrompt + ">";
+    }
+
+    private String buildConnectRedirectUri(SipRequest request, String destination) {
+        String host = request.getRemoteAddress() != null && request.getRemoteAddress().getHostString() != null
+                ? request.getRemoteAddress().getHostString()
+                : "127.0.0.1";
+        int port = sipServer != null ? sipServer.getPort() : 5060;
+        return "<sip:" + destination + "@" + host + ":" + port + ">";
     }
 
     // ==========================================
