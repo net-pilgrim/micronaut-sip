@@ -274,6 +274,12 @@ sip.server.max-sessions=10000
 ./gradlew :micronaut-sip-bdd:test
 ```
 
+### Run Rendered VoiceXML ("Playwright for VXML") Tests & Demo
+```bash
+./gradlew :micronaut-vxml-test:test
+./gradlew :micronaut-vxml-test:runDemo
+```
+
 ### Run Consuming Application
 ```bash
 ./gradlew :sip-app:run
@@ -314,7 +320,7 @@ The workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) automates
 
 ## Testing
 
-See [docs/TESTING.md](docs/TESTING.md) for automated test suites and protocol conformance testing.
+See [docs/TESTING.md](docs/TESTING.md) for automated test suites and protocol conformance testing, and [docs/VXML-TESTING.md](docs/VXML-TESTING.md) for Playwright-style rendered VoiceXML testing and trace viewer demos.
 
 ---
 

@@ -34,6 +34,7 @@ dependencies {
     testImplementation(project(":micronaut-rtp"))
     testImplementation(project(":micronaut-sip"))
     testImplementation(project(":micronaut-vxml"))
+    testImplementation(project(":micronaut-vxml-test"))
     testImplementation(project(":micronaut-mrcp"))
     testImplementation("io.micronaut.objectstorage:micronaut-object-storage-core")
     testImplementation("io.micronaut.objectstorage:micronaut-object-storage-local")

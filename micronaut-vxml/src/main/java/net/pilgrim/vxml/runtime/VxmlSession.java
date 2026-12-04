@@ -16,6 +16,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.io.ByteArrayOutputStream;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
@@ -49,6 +50,9 @@ public class VxmlSession implements VxmlInterpreter {
     }
 
     private final String callId;
+    private final Clock clock;
+    private final ScheduledExecutorService scheduler;
+    private volatile VxmlTraceListener traceListener;
     private final VxmlDocumentLoader documentLoader;
     private final VxmlAudioLoader audioLoader;
     private final TtsClient ttsClient;
@@ -83,7 +87,10 @@ public class VxmlSession implements VxmlInterpreter {
                        TtsClient ttsClient,
                        AsrClient asrClient,
                        VxmlMedia media,
-                       Runnable onDialogComplete) {
+                       Runnable onDialogComplete,
+                       Clock clock,
+                       ScheduledExecutorService scheduler,
+                       VxmlTraceListener traceListener) {
         this.callId = Objects.requireNonNull(callId, "callId cannot be null");
         this.currentDoc = Objects.requireNonNull(initialDoc, "initialDoc cannot be null");
         this.currentDocUri = initialDocUri;
@@ -94,8 +101,23 @@ public class VxmlSession implements VxmlInterpreter {
         this.grammarMatcher = new VxmlGrammarMatcher(this.audioLoader);
         this.media = media != null ? media : VxmlMedia.noop();
         this.onDialogComplete = onDialogComplete;
+        this.clock = clock != null ? clock : Clock.systemUTC();
+        this.scheduler = scheduler != null ? scheduler : TIMER_SCHEDULER;
+        this.traceListener = traceListener != null ? traceListener : VxmlTraceListener.NOOP;
         this.media.setDtmfListener(this::onDtmf);
         this.media.setAudioInputListener(this::onAudioInput);
+    }
+
+    public VxmlSession(String callId,
+                       VxmlDocument initialDoc,
+                       String initialDocUri,
+                       VxmlDocumentLoader documentLoader,
+                       VxmlAudioLoader audioLoader,
+                       TtsClient ttsClient,
+                       AsrClient asrClient,
+                       VxmlMedia media,
+                       Runnable onDialogComplete) {
+        this(callId, initialDoc, initialDocUri, documentLoader, audioLoader, ttsClient, asrClient, media, onDialogComplete, null, null, null);
     }
 
     public VxmlSession(String callId,
@@ -130,11 +152,36 @@ public class VxmlSession implements VxmlInterpreter {
                 outputSink, outputSink != null ? outputSink::onDialogComplete : null);
     }
 
+    public void setTraceListener(VxmlTraceListener traceListener) {
+        this.traceListener = traceListener != null ? traceListener : VxmlTraceListener.NOOP;
+    }
+
+    private void setState(State newState) {
+        State previous = this.state;
+        if (previous != newState) {
+            this.state = newState;
+            emit(VxmlTraceEvent.Type.STATE_CHANGE, Map.of("from", previous.name(), "to", newState.name()));
+        }
+    }
+
+    private void emit(VxmlTraceEvent.Type type, Map<String, Object> attributes) {
+        VxmlTraceListener listener = this.traceListener;
+        if (listener == null || listener == VxmlTraceListener.NOOP) {
+            return;
+        }
+        try {
+            listener.onEvent(new VxmlTraceEvent(clock.instant(), callId, type, attributes));
+        } catch (Throwable t) {
+            LOG.warn("Error in VxmlTraceListener for Call-ID {}: {}", callId, t.getMessage());
+        }
+    }
+
     public synchronized void start() {
         if (state != State.READY) {
             return;
         }
-        state = State.RUNNING;
+        emit(VxmlTraceEvent.Type.SESSION_START, Map.of("uri", currentDocUri != null ? currentDocUri : ""));
+        setState(State.RUNNING);
         LOG.info("Starting VxmlSession for Call-ID: {}", callId);
 
         // 1. Initialize document scope
@@ -174,6 +221,7 @@ public class VxmlSession implements VxmlInterpreter {
         this.dtmfBuffer.setLength(0);
 
         LOG.debug("Transitioned to form '{}' for Call-ID: {}", form.getId(), callId);
+        emit(VxmlTraceEvent.Type.FORM_ENTER, Map.of("formId", form.getId() != null ? form.getId() : ""));
 
         // Initialize form-level variables
         for (VxmlFormItem item : form.getItems()) {
@@ -196,7 +244,7 @@ public class VxmlSession implements VxmlInterpreter {
             return;
         }
 
-        state = State.RUNNING;
+        setState(State.RUNNING);
 
         while (state == State.RUNNING) {
             // Select Phase: find the next unsatisfied form item
@@ -231,12 +279,17 @@ public class VxmlSession implements VxmlInterpreter {
                 boolean bargeIn = isBargeInAllowed(field.getPrompts());
                 long timeoutMs = getPromptTimeout(field.getPrompts());
 
-                state = State.WAITING_FOR_INPUT;
+                emit(VxmlTraceEvent.Type.FIELD_ENTER, Map.of(
+                        "field", field.getName() != null ? field.getName() : "",
+                        "timeoutMs", timeoutMs,
+                        "bargeIn", bargeIn));
+                setState(State.WAITING_FOR_INPUT);
                 startNoInputTimer(timeoutMs);
 
                 if (promptAudio.length > 0 && media != null) {
+                    emit(VxmlTraceEvent.Type.PROMPT_PLAY, Map.of("bytes", promptAudio.length, "bargeIn", bargeIn));
                     media.playAudio(promptAudio, bargeIn, () -> {
-                        // Prompt finished playing, no-input timer is ticking
+                        emit(VxmlTraceEvent.Type.PROMPT_END, Map.of("bytes", promptAudio.length));
                     });
                 }
                 return;
@@ -248,8 +301,12 @@ public class VxmlSession implements VxmlInterpreter {
                 boolean bargeIn = isBargeInAllowed(record.getPrompts());
 
                 if (promptAudio.length > 0 && media != null) {
-                    state = State.RUNNING;
-                    media.playAudio(promptAudio, bargeIn, () -> startRecordPhase(record));
+                    setState(State.RUNNING);
+                    emit(VxmlTraceEvent.Type.PROMPT_PLAY, Map.of("bytes", promptAudio.length, "bargeIn", bargeIn));
+                    media.playAudio(promptAudio, bargeIn, () -> {
+                        emit(VxmlTraceEvent.Type.PROMPT_END, Map.of("bytes", promptAudio.length));
+                        startRecordPhase(record);
+                    });
                 } else {
                     startRecordPhase(record);
                 }
@@ -274,15 +331,18 @@ public class VxmlSession implements VxmlInterpreter {
         if (state == State.TERMINATED) {
             return;
         }
-        state = State.RECORDING;
-        recordingStartTime = System.currentTimeMillis();
+        setState(State.RECORDING);
+        recordingStartTime = clock.millis();
         if (media != null) {
             media.startRecording();
         }
 
         long maxtimeMs = record.getMaxtimeMs();
+        emit(VxmlTraceEvent.Type.RECORD_START, Map.of(
+                "name", record.getName() != null ? record.getName() : "",
+                "maxtimeMs", maxtimeMs));
         cancelRecordingTimer();
-        recordingTimer = TIMER_SCHEDULER.schedule(() -> onRecordFinished(null), maxtimeMs, TimeUnit.MILLISECONDS);
+        recordingTimer = scheduler.schedule(() -> onRecordFinished(null), maxtimeMs, TimeUnit.MILLISECONDS);
     }
 
     private void cancelRecordingTimer() {
@@ -302,12 +362,18 @@ public class VxmlSession implements VxmlInterpreter {
         activeRecord = null;
 
         byte[] recordedBytes = (media != null) ? media.stopRecording() : new byte[0];
-        long durationMs = Math.max(0, System.currentTimeMillis() - recordingStartTime);
+        long durationMs = Math.max(0, clock.millis() - recordingStartTime);
+        String termCharStr = termChar != null ? String.valueOf(termChar) : "";
 
         dialogScope.put(record.getName(), recordedBytes);
-        dialogScope.put(record.getName() + "$.termchar", termChar != null ? String.valueOf(termChar) : "");
+        dialogScope.put(record.getName() + "$.termchar", termCharStr);
         dialogScope.put(record.getName() + "$.duration", durationMs);
         dialogScope.put(record.getName() + "$.size", recordedBytes.length);
+        emit(VxmlTraceEvent.Type.RECORD_END, Map.of(
+                "name", record.getName() != null ? record.getName() : "",
+                "bytes", recordedBytes.length,
+                "durationMs", durationMs,
+                "termChar", termCharStr));
 
         LOG.info("VoiceXML <record name='{}'> completed (bytes: {}, termchar: '{}') for Call-ID: {}",
                 record.getName(), recordedBytes.length, termChar != null ? termChar : "none", callId);
@@ -319,14 +385,14 @@ public class VxmlSession implements VxmlInterpreter {
                 } else if (fc.isGoto()) {
                     handleGoto(fc.getGotoTarget());
                 } else {
-                    state = State.RUNNING;
+                    setState(State.RUNNING);
                     runFia();
                 }
             });
             return;
         }
 
-        state = State.RUNNING;
+        setState(State.RUNNING);
         runFia();
     }
 
@@ -376,10 +442,13 @@ public class VxmlSession implements VxmlInterpreter {
 
         LOG.info("Received DTMF '{}' for Call-ID: {} (activeField: {}, state: {})",
                 digit, callId, activeField != null ? activeField.getName() : "none", state);
+        emit(VxmlTraceEvent.Type.DTMF_RECEIVED, Map.of("digit", String.valueOf(digit)));
 
         // Barge-in check: stop audio if currently playing and barge-in allowed
         if (media != null && media.isAudioPlaying()) {
-            if (media.isBargeInAllowed()) {
+            boolean allowed = media.isBargeInAllowed();
+            emit(VxmlTraceEvent.Type.BARGE_IN, Map.of("digit", String.valueOf(digit), "allowed", allowed));
+            if (allowed) {
                 media.stopAudio();
                 if (activeRecord != null && state != State.RECORDING) {
                     beginRecording(activeRecord);
@@ -409,6 +478,10 @@ public class VxmlSession implements VxmlInterpreter {
 
         if (result.isMatch()) {
             String value = result.getValue();
+            emit(VxmlTraceEvent.Type.GRAMMAR_MATCH, Map.of(
+                    "field", activeField.getName() != null ? activeField.getName() : "",
+                    "value", value != null ? value : "",
+                    "mode", "dtmf"));
             dialogScope.put(activeField.getName(), value);
             dtmfBuffer.setLength(0);
 
@@ -437,6 +510,10 @@ public class VxmlSession implements VxmlInterpreter {
             // Need more digits (e.g. 4-digit PIN), restart timeout
             startNoInputTimer(5000L);
         } else if (result.isNoMatch()) {
+            emit(VxmlTraceEvent.Type.GRAMMAR_NOMATCH, Map.of(
+                    "field", activeField.getName() != null ? activeField.getName() : "",
+                    "input", dtmfBuffer.toString(),
+                    "mode", "dtmf"));
             dtmfBuffer.setLength(0);
             if (activeField.getNoMatch() != null) {
                 executeExecutablesAsync(activeField.getNoMatch().getExecutables(), 0, control -> {
@@ -482,10 +559,15 @@ public class VxmlSession implements VxmlInterpreter {
             return;
         }
 
+        emit(VxmlTraceEvent.Type.SPEECH_RECEIVED, Map.of("utterance", utterance));
         GrammarMatchResult result = grammarMatcher.matchVoice(activeField, utterance);
 
         if (result.isMatch()) {
             String value = result.getValue();
+            emit(VxmlTraceEvent.Type.GRAMMAR_MATCH, Map.of(
+                    "field", activeField.getName() != null ? activeField.getName() : "",
+                    "value", value != null ? value : "",
+                    "mode", "voice"));
             dialogScope.put(activeField.getName(), value);
             dialogScope.put(activeField.getName() + "$.utterance", utterance);
             dialogScope.put(activeField.getName() + "$.confidence", 1.0);
@@ -512,6 +594,10 @@ public class VxmlSession implements VxmlInterpreter {
             activeField = null;
             runFia();
         } else {
+            emit(VxmlTraceEvent.Type.GRAMMAR_NOMATCH, Map.of(
+                    "field", activeField.getName() != null ? activeField.getName() : "",
+                    "input", utterance,
+                    "mode", "voice"));
             LOG.info("Utterance '{}' did not match active field '{}'", utterance, activeField.getName());
             if (activeField.getNoMatch() != null) {
                 executeExecutablesAsync(activeField.getNoMatch().getExecutables(), 0, control -> {
@@ -574,6 +660,7 @@ public class VxmlSession implements VxmlInterpreter {
                 return;
             }
             LOG.info("No-input timeout reached for field '{}' (Call-ID: {})", activeField.getName(), callId);
+            emit(VxmlTraceEvent.Type.NO_INPUT, Map.of("field", activeField.getName() != null ? activeField.getName() : ""));
             if (activeField.getNoInput() != null) {
                 executeExecutablesAsync(activeField.getNoInput().getExecutables(), 0, control -> {
                     if (control.isExit()) {
@@ -598,6 +685,7 @@ public class VxmlSession implements VxmlInterpreter {
 
         String target = next.trim();
         LOG.info("Processing <goto next='{}'> for Call-ID: {}", target, callId);
+        emit(VxmlTraceEvent.Type.TRANSITION, Map.of("target", target));
 
         if (target.startsWith("#")) {
             Optional<VxmlForm> nextForm = currentDoc.findForm(target);
@@ -700,10 +788,12 @@ public class VxmlSession implements VxmlInterpreter {
                 byte[] audio = renderPrompts(List.of(prompt));
                 if (audio.length > 0 && media != null) {
                     int nextIndex = i + 1;
-                    state = State.PLAYING_PROMPT;
+                    setState(State.PLAYING_PROMPT);
+                    emit(VxmlTraceEvent.Type.PROMPT_PLAY, Map.of("bytes", audio.length, "bargeIn", prompt.isBargeIn()));
                     media.playAudio(audio, prompt.isBargeIn(), () -> {
+                        emit(VxmlTraceEvent.Type.PROMPT_END, Map.of("bytes", audio.length));
                         if (state != State.TERMINATED) {
-                            state = State.RUNNING;
+                            setState(State.RUNNING);
                             executeExecutablesAsync(executables, nextIndex, onComplete);
                         }
                     });
@@ -840,7 +930,7 @@ public class VxmlSession implements VxmlInterpreter {
 
     private void startNoInputTimer(long timeoutMs) {
         cancelNoInputTimer();
-        noInputTimer = TIMER_SCHEDULER.schedule(this::onNoInput, timeoutMs, TimeUnit.MILLISECONDS);
+        noInputTimer = scheduler.schedule(this::onNoInput, timeoutMs, TimeUnit.MILLISECONDS);
     }
 
     private void cancelNoInputTimer() {
@@ -858,7 +948,8 @@ public class VxmlSession implements VxmlInterpreter {
         if (!terminated.compareAndSet(false, true)) {
             return;
         }
-        state = State.TERMINATED;
+        setState(State.TERMINATED);
+        emit(VxmlTraceEvent.Type.SESSION_TERMINATED, Map.of());
         cancelNoInputTimer();
         cancelRecordingTimer();
 
