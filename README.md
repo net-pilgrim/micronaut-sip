@@ -320,7 +320,7 @@ The workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) automates
 
 ## Testing
 
-See [docs/TESTING.md](docs/TESTING.md) for automated test suites and protocol conformance testing, and [docs/VXML-TESTING.md](docs/VXML-TESTING.md) for Playwright-style rendered VoiceXML testing and trace viewer demos.
+See [docs/TESTING.md](docs/TESTING.md) for automated test suites and protocol conformance testing, and [docs/VXML-TESTING.md](docs/VXML-TESTING.md) for Playwright-style rendered VoiceXML testing (with a [checked-in sample trace report](docs/reports/vxml-demo/REPORT.md)).
 
 ---
 

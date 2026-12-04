@@ -34,6 +34,15 @@ This generates a Playwright-style trace bundle in `micronaut-vxml-test/build/vxm
 
 ---
 
+### Sample Checked-In Report
+View a real generated report directly in the repository:
+- **[VXML Demo Test Report & Timeline (`docs/reports/vxml-demo/REPORT.md`)](reports/vxml-demo/REPORT.md)**
+- **[Interactive HTML Trace Viewer (`docs/reports/vxml-demo/trace.html`)](reports/vxml-demo/trace.html)**
+- **[Stereo Call Recording (`docs/reports/vxml-demo/call.wav`)](reports/vxml-demo/call.wav)**
+- **[Raw Trace JSON (`docs/reports/vxml-demo/trace.json`)](reports/vxml-demo/trace.json)**
+
+---
+
 ## Usage Examples
 
 ### 1. Headless Rendered Call (`VxmlCall`)
