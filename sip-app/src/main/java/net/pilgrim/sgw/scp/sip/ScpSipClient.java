@@ -6,6 +6,8 @@ import net.pilgrim.sgw.asn1.inap.InapCamelCodec;
 import net.pilgrim.sgw.config.SignallingGatewayConfiguration;
 import net.pilgrim.sgw.model.TcapComponent;
 import net.pilgrim.sgw.model.TcapJsonCodec;
+import net.pilgrim.sgw.serialization.TcapSerializer;
+import net.pilgrim.sgw.serialization.TcapSerializerRegistry;
 import net.pilgrim.sgw.model.TcapMessage;
 import net.pilgrim.sip.client.ReactiveSipClient;
 import net.pilgrim.sip.model.*;
@@ -27,16 +29,22 @@ public class ScpSipClient {
     private static final Logger LOG = LoggerFactory.getLogger(ScpSipClient.class);
 
     private final ReactiveSipClient sipClient;
-    private final TcapJsonCodec jsonCodec;
+    private final TcapSerializerRegistry serializerRegistry;
     private final SignallingGatewayConfiguration config;
 
     @Inject
     public ScpSipClient(ReactiveSipClient sipClient,
-                        TcapJsonCodec jsonCodec,
+                        TcapSerializerRegistry serializerRegistry,
                         SignallingGatewayConfiguration config) {
         this.sipClient = sipClient;
-        this.jsonCodec = jsonCodec != null ? jsonCodec : new TcapJsonCodec();
+        this.serializerRegistry = serializerRegistry != null ? serializerRegistry : new TcapSerializerRegistry();
         this.config = config != null ? config : new SignallingGatewayConfiguration();
+    }
+
+    public ScpSipClient(ReactiveSipClient sipClient,
+                        TcapJsonCodec jsonCodec,
+                        SignallingGatewayConfiguration config) {
+        this(sipClient, new TcapSerializerRegistry(), config);
     }
 
     /**
@@ -49,24 +57,23 @@ public class ScpSipClient {
         String callId = "scp-tcap-" + UUID.randomUUID().toString().substring(0, 8);
         String clientOtid = "otid-" + UUID.randomUUID().toString().substring(0, 8);
 
-        // Build CAMEL InitialDP component
-        String berHex = InapCamelCodec.encodeInitialDP(serviceKey, calledParty, callingParty).toHex();
+        // Build clean CAMEL InitialDP component and encode using the active TcapSerializer strategy
         TcapComponent idp = TcapComponent.invoke(1, "initialDP", Map.of(
                 "serviceKey", serviceKey,
                 "calledPartyNumber", calledParty,
                 "callingPartyNumber", callingParty
         ));
-        idp.setBerHex(berHex);
 
         TcapMessage beginMsg = TcapMessage.begin(clientOtid, "cap-gsmSSF-to-gsmSCF-AC", List.of(idp));
-        String body = jsonCodec.encode(beginMsg);
+        TcapSerializer serializer = serializerRegistry.getDefault();
+        byte[] body = serializer.encode(beginMsg);
 
         String fromTag = "sgw-" + UUID.randomUUID().toString().substring(0, 6);
         SipRequest invite = SipRequest.builder(SipMethod.INVITE, scpTargetUri)
                 .from("<sip:sgw@127.0.0.1>;tag=" + fromTag)
                 .to("<" + scpTargetUri + ">")
                 .callId(callId)
-                .contentType("application/json")
+                .contentType(serializer.contentType())
                 .body(body)
                 .build();
 
@@ -85,14 +92,15 @@ public class ScpSipClient {
                     // Confirm dialogue with ACK
                     sipClient.sendAck(invite, response, dest).subscribe();
 
-                    String respBody = response.getBodyAsString();
-                    if (respBody == null || respBody.isBlank()) {
-                        LOG.warn("SCP 200 OK missing TCAP JSON body");
+                    byte[] respBody = response.getBody();
+                    if (respBody == null || respBody.length == 0) {
+                        LOG.warn("SCP 200 OK missing TCAP body");
                         return Mono.empty();
                     }
 
                     try {
-                        TcapMessage continueMsg = jsonCodec.decode(respBody);
+                        TcapSerializer respSerializer = serializerRegistry.resolveForContentType(response.getContentType(), respBody);
+                        TcapMessage continueMsg = respSerializer.decode(respBody);
                         LOG.info("Received SCP response: type={}, dtid={}, components={}",
                                 continueMsg.getType(), continueMsg.getDtid(), continueMsg.getComponents().size());
                         return Mono.just(continueMsg);
@@ -108,12 +116,13 @@ public class ScpSipClient {
      */
     public Mono<Void> sendEnd(String scpTargetUri, String callId, String fromTag, String toTag) {
         InetSocketAddress dest = parseTargetAddress(scpTargetUri);
+        TcapSerializer serializer = serializerRegistry.getDefault();
         SipRequest bye = SipRequest.builder(SipMethod.BYE, scpTargetUri)
                 .from("<sip:sgw@127.0.0.1>;tag=" + fromTag)
                 .to("<" + scpTargetUri + ">" + (toTag != null ? ";tag=" + toTag : ""))
                 .callId(callId)
-                .contentType("application/json")
-                .body(jsonCodec.encode(TcapMessage.end("00000000", Collections.emptyList())))
+                .contentType(serializer.contentType())
+                .body(serializer.encode(TcapMessage.end("00000000", Collections.emptyList())))
                 .build();
 
         return sipClient.send(bye, dest)

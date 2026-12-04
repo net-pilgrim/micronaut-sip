@@ -6,6 +6,8 @@ import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import net.pilgrim.sgw.config.SignallingGatewayConfiguration;
 import net.pilgrim.sgw.model.*;
+import net.pilgrim.sgw.serialization.TcapSerializer;
+import net.pilgrim.sgw.serialization.TcapSerializerRegistry;
 import net.pilgrim.sgw.service.TcapDialogueManager;
 import net.pilgrim.sgw.service.TcapDialogueSession;
 import net.pilgrim.sgw.service.TcapSimulationHandler;
@@ -44,7 +46,7 @@ public class SignallingGatewayController {
 
     private final TcapDialogueManager dialogueManager;
     private final TcapSimulationHandler simulationHandler;
-    private final TcapJsonCodec tcapJsonCodec;
+    private final TcapSerializerRegistry serializerRegistry;
     private final SignallingGatewayConfiguration config;
     private final SipNettyServer sipServer;
     private final net.pilgrim.sgw.scp.ScpService scpService;
@@ -52,16 +54,26 @@ public class SignallingGatewayController {
     @Inject
     public SignallingGatewayController(TcapDialogueManager dialogueManager,
                                        TcapSimulationHandler simulationHandler,
-                                       TcapJsonCodec tcapJsonCodec,
+                                       @Nullable TcapSerializerRegistry serializerRegistry,
                                        @Nullable SignallingGatewayConfiguration config,
                                        @Nullable SipNettyServer sipServer,
                                        @Nullable net.pilgrim.sgw.scp.ScpService scpService) {
         this.dialogueManager = dialogueManager;
         this.simulationHandler = simulationHandler;
-        this.tcapJsonCodec = tcapJsonCodec != null ? tcapJsonCodec : new TcapJsonCodec();
         this.config = config != null ? config : new SignallingGatewayConfiguration();
+        this.serializerRegistry = serializerRegistry != null ? serializerRegistry : new TcapSerializerRegistry();
         this.sipServer = sipServer;
         this.scpService = scpService;
+    }
+
+    private SipResponse buildTcapOkResponse(SipRequest request, TcapMessage message) {
+        TcapSerializer serializer = serializerRegistry.resolveForResponse(request);
+        byte[] encoded = serializer.encode(message);
+        SipResponse ok = SipResponse.ok(request);
+        ok.getHeaders().setContentType(serializer.contentType());
+        ok.setBody(encoded);
+        ok.getHeaders().setContentLength(encoded.length);
+        return ok;
     }
 
     // ==========================================
@@ -106,17 +118,19 @@ public class SignallingGatewayController {
                                            SipSession session) {
         LOG.info("Received SGW INVITE for Call-ID: {} from: {} to: {}", callId, request.getFrom(), request.getTo());
 
-        if (body == null || body.isBlank()) {
+        byte[] rawBody = request.getBody();
+        if (rawBody == null || rawBody.length == 0) {
             LOG.warn("Rejecting SGW INVITE (missing body) for Call-ID: {}", callId);
-            return Mono.just(SipResponse.badRequest(request, "Missing TCAP JSON body (expected TC_BEGIN)"));
+            return Mono.just(SipResponse.badRequest(request, "Missing TCAP body (expected TC_BEGIN)"));
         }
 
         final TcapMessage tcapMsg;
         try {
-            tcapMsg = tcapJsonCodec.decode(body);
+            TcapSerializer reqSerializer = serializerRegistry.resolveForRequest(request);
+            tcapMsg = reqSerializer.decode(rawBody);
         } catch (IllegalArgumentException e) {
-            LOG.warn("Failed decoding TCAP JSON from INVITE for Call-ID: {}: {}", callId, e.getMessage());
-            return Mono.just(SipResponse.badRequest(request, "Malformed TCAP JSON payload: " + e.getMessage()));
+            LOG.warn("Failed decoding TCAP payload from INVITE for Call-ID: {}: {}", callId, e.getMessage());
+            return Mono.just(SipResponse.badRequest(request, "Malformed TCAP payload: " + e.getMessage()));
         }
 
         if (tcapMsg.getType() != TcapMessageType.TC_BEGIN) {
@@ -182,11 +196,8 @@ public class SignallingGatewayController {
             dialogueSession.recordMessage(responseMsg);
 
             String contactUri = buildContactUri(request, "sgw");
-            String responseJson = tcapJsonCodec.encode(responseMsg);
-
-            SipResponse ok = SipResponse.ok(request, responseJson, "application/json");
+            SipResponse ok = buildTcapOkResponse(request, responseMsg);
             ok.getHeaders().setContact(contactUri);
-            ok.getHeaders().setContentType("application/json");
             ok.getHeaders().set("X-TCAP-Session-ID", dialogueSession.getDialogueId());
             ok.getHeaders().set("X-TCAP-Server-DTID", dialogueSession.getServerDtid());
 
@@ -403,8 +414,7 @@ public class SignallingGatewayController {
         if (sessionOpt.isEmpty()) {
             LOG.warn("SGW INFO received for non-existent dialogue Call-ID: {}", callId);
             TcapMessage abortMsg = TcapMessage.abort(null, "unrecognizedTxId");
-            SipResponse resp = SipResponse.ok(request, tcapJsonCodec.encode(abortMsg), "application/json");
-            resp.getHeaders().setContentType("application/json");
+            SipResponse resp = buildTcapOkResponse(request, abortMsg);
             resp.getHeaders().set("X-TCAP-Error", "unrecognizedTxId");
             return Mono.just(resp);
         }
@@ -413,22 +423,22 @@ public class SignallingGatewayController {
         if (dialogueSession.isTerminated()) {
             LOG.warn("SGW INFO received for terminated dialogue Call-ID: {}", callId);
             TcapMessage abortMsg = TcapMessage.abort(dialogueSession.getServerDtid(), "dialogueTerminated");
-            SipResponse resp = SipResponse.ok(request, tcapJsonCodec.encode(abortMsg), "application/json");
-            resp.getHeaders().setContentType("application/json");
+            SipResponse resp = buildTcapOkResponse(request, abortMsg);
             return Mono.just(resp);
         }
 
-        if (body == null || body.isBlank()) {
+        byte[] rawBody = request.getBody();
+        if (rawBody == null || rawBody.length == 0) {
             LOG.warn("SGW INFO has empty body for Call-ID: {}", callId);
-            return Mono.just(SipResponse.badRequest(request, "Missing TCAP JSON body in INFO"));
+            return Mono.just(SipResponse.badRequest(request, "Missing TCAP body in INFO"));
         }
 
         final TcapMessage incomingMsg;
         try {
-            incomingMsg = tcapJsonCodec.decode(body);
+            incomingMsg = serializerRegistry.resolveForRequest(request).decode(rawBody);
         } catch (IllegalArgumentException e) {
-            LOG.warn("Failed decoding TCAP JSON from INFO for Call-ID: {}: {}", callId, e.getMessage());
-            return Mono.just(SipResponse.badRequest(request, "Malformed TCAP JSON payload: " + e.getMessage()));
+            LOG.warn("Failed decoding TCAP payload from INFO for Call-ID: {}: {}", callId, e.getMessage());
+            return Mono.just(SipResponse.badRequest(request, "Malformed TCAP payload: " + e.getMessage()));
         }
 
         dialogueSession.recordMessage(incomingMsg);
@@ -437,10 +447,8 @@ public class SignallingGatewayController {
         if (incomingMsg.getType() == TcapMessageType.TC_ABORT) {
             LOG.info("Peer aborted dialogue Call-ID: {}, reason: {}", callId, incomingMsg.getAbortReason());
             dialogueManager.abortSession(callId, incomingMsg.getAbortReason());
-            SipResponse ok = SipResponse.ok(request);
-            ok.getHeaders().setContentType("application/json");
             TcapMessage ackAbort = TcapMessage.abort(dialogueSession.getServerDtid(), "peerAbortedAck", "provider");
-            ok.setBody(tcapJsonCodec.encode(ackAbort));
+            SipResponse ok = buildTcapOkResponse(request, ackAbort);
             return Mono.just(ok);
         }
 
@@ -449,8 +457,7 @@ public class SignallingGatewayController {
             LOG.info("Peer ended dialogue via INFO Call-ID: {}", callId);
             dialogueManager.terminateSession(callId);
             TcapMessage endAck = TcapMessage.end(dialogueSession.getClientOtid(), Collections.emptyList());
-            SipResponse ok = SipResponse.ok(request, tcapJsonCodec.encode(endAck), "application/json");
-            ok.getHeaders().setContentType("application/json");
+            SipResponse ok = buildTcapOkResponse(request, endAck);
             return Mono.just(ok);
         }
 
@@ -466,8 +473,7 @@ public class SignallingGatewayController {
             LOG.warn("DTID mismatch in INFO Call-ID: {}: expected {}, received {}",
                     callId, dialogueSession.getServerDtid(), incomingMsg.getDtid());
             TcapMessage abortMsg = TcapMessage.abort(incomingMsg.getDtid(), "unrecognizedTxId");
-            SipResponse resp = SipResponse.ok(request, tcapJsonCodec.encode(abortMsg), "application/json");
-            resp.getHeaders().setContentType("application/json");
+            SipResponse resp = buildTcapOkResponse(request, abortMsg);
             resp.getHeaders().set("X-TCAP-Error", "unrecognizedTxId");
             return Mono.just(resp);
         }
@@ -492,8 +498,7 @@ public class SignallingGatewayController {
         }
         dialogueSession.recordMessage(responseMsg);
 
-        SipResponse ok = SipResponse.ok(request, tcapJsonCodec.encode(responseMsg), "application/json");
-        ok.getHeaders().setContentType("application/json");
+        SipResponse ok = buildTcapOkResponse(request, responseMsg);
         ok.getHeaders().set("X-TCAP-Session-ID", dialogueSession.getDialogueId());
 
         return Mono.just(ok);
@@ -534,21 +539,21 @@ public class SignallingGatewayController {
         String clientOtid = sessionOpt.map(TcapDialogueSession::getClientOtid).orElse("");
         List<TcapComponent> finalComponents = Collections.emptyList();
 
-        if (body != null && !body.isBlank()) {
+        byte[] rawBody = request.getBody();
+        if (rawBody != null && rawBody.length > 0) {
             try {
-                TcapMessage endMsg = tcapJsonCodec.decode(body);
+                TcapMessage endMsg = serializerRegistry.resolveForRequest(request).decode(rawBody);
                 sessionOpt.ifPresent(s -> s.recordMessage(endMsg));
                 if (endMsg.getComponents() != null && !endMsg.getComponents().isEmpty() && sessionOpt.isPresent()) {
                     finalComponents = simulationHandler.processComponents(endMsg.getComponents(), sessionOpt.get());
                 }
             } catch (Exception e) {
-                LOG.debug("BYE body could not be parsed as TCAP JSON: {}", e.getMessage());
+                LOG.debug("BYE body could not be parsed as TCAP payload: {}", e.getMessage());
             }
         }
 
         TcapMessage endAck = TcapMessage.end(clientOtid, finalComponents);
-        SipResponse ok = SipResponse.ok(request, tcapJsonCodec.encode(endAck), "application/json");
-        ok.getHeaders().setContentType("application/json");
+        SipResponse ok = buildTcapOkResponse(request, endAck);
         ok.getHeaders().set("X-TCAP-Status", "TERMINATED");
 
         return Mono.just(ok);
@@ -597,7 +602,7 @@ public class SignallingGatewayController {
     private SipResponse handleOptions(SipRequest request) {
         SipResponse response = SipResponse.ok(request);
         response.getHeaders().set(SipHeaders.ALLOW, "INVITE, ACK, BYE, CANCEL, INFO, OPTIONS, MESSAGE");
-        response.getHeaders().set(SipHeaders.ACCEPT, "application/json, application/tcap+json");
+        response.getHeaders().set(SipHeaders.ACCEPT, serializerRegistry.acceptHeaderValue());
         response.getHeaders().set("X-Gateway-Role", "Signalling-Gateway-TCAP-over-SIP");
         return response;
     }
@@ -622,19 +627,19 @@ public class SignallingGatewayController {
 
     private Mono<SipResponse> handleMessage(SipRequest request, String callId, String body) {
         LOG.info("Received SGW MESSAGE for Call-ID: {}", callId);
-        if (body == null || body.isBlank()) {
+        byte[] rawBody = request.getBody();
+        if (rawBody == null || rawBody.length == 0) {
             return Mono.just(SipResponse.badRequest(request, "Missing TCAP payload in MESSAGE"));
         }
 
         try {
-            TcapMessage incoming = tcapJsonCodec.decode(body);
+            TcapMessage incoming = serializerRegistry.resolveForRequest(request).decode(rawBody);
             List<TcapComponent> results = simulationHandler.processComponents(incoming.getComponents(), null);
             TcapMessage resp = TcapMessage.uni(
                     incoming.getDialogue() != null ? incoming.getDialogue().getApplicationContext() : config.getDefaultApplicationContext(),
                     results
             );
-            SipResponse ok = SipResponse.ok(request, tcapJsonCodec.encode(resp), "application/json");
-            ok.getHeaders().setContentType("application/json");
+            SipResponse ok = buildTcapOkResponse(request, resp);
             return Mono.just(ok);
         } catch (Exception e) {
             return Mono.just(SipResponse.badRequest(request, "Failed processing TCAP MESSAGE: " + e.getMessage()));
@@ -679,11 +684,11 @@ public class SignallingGatewayController {
             info.getHeaders().setCallId(callId);
             info.getHeaders().setCSeq(session.nextServerCSeq() + " INFO");
             info.getHeaders().setMaxForwards(70);
-            info.getHeaders().setContentType("application/json");
-
-            String jsonBody = tcapJsonCodec.encode(message);
-            info.setBody(jsonBody);
-            info.getHeaders().setContentLength(jsonBody.getBytes(StandardCharsets.UTF_8).length);
+            TcapSerializer serializer = serializerRegistry.resolveForResponse(origInvite);
+            byte[] encodedBody = serializer.encode(message);
+            info.getHeaders().setContentType(serializer.contentType());
+            info.setBody(encodedBody);
+            info.getHeaders().setContentLength(encodedBody.length);
 
             String host = resolveAdvertisedIp();
             int port = Optional.ofNullable(sipServer.getTransportRegistry())

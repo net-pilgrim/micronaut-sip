@@ -209,7 +209,9 @@ public final class TcapBerCodec {
             fields.add(BerCodec.integer(opcode));
 
             // Parameters
-            if (comp.getBerHex() != null && !comp.getBerHex().isBlank()) {
+            if (comp.getBerBase64() != null && !comp.getBerBase64().isBlank()) {
+                fields.add(BerCodec.decode(Base64.getDecoder().decode(comp.getBerBase64().trim())));
+            } else if (comp.getBerHex() != null && !comp.getBerHex().isBlank()) {
                 fields.add(BerCodec.decodeHex(comp.getBerHex()));
             } else if (comp.getParameters() != null && !comp.getParameters().isEmpty()) {
                 fields.add(encodeParametersFromMap(opcode, comp.getParameters()));
@@ -219,7 +221,9 @@ public final class TcapBerCodec {
                 int opcode = parseOpcode(comp.getOperation());
                 List<BerTlv> resFields = new ArrayList<>();
                 resFields.add(BerCodec.integer(opcode));
-                if (comp.getBerHex() != null && !comp.getBerHex().isBlank()) {
+                if (comp.getBerBase64() != null && !comp.getBerBase64().isBlank()) {
+                    resFields.add(BerCodec.decode(Base64.getDecoder().decode(comp.getBerBase64().trim())));
+                } else if (comp.getBerHex() != null && !comp.getBerHex().isBlank()) {
                     resFields.add(BerCodec.decodeHex(comp.getBerHex()));
                 } else if (comp.getParameters() != null && !comp.getParameters().isEmpty()) {
                     resFields.add(encodeParametersFromMap(opcode, comp.getParameters()));
@@ -263,7 +267,7 @@ public final class TcapBerCodec {
             if (children.size() >= 3) {
                 BerTlv paramTlv = children.get(2);
                 comp.setBerHex(paramTlv.toHex());
-                comp.setParameters(paramTlv.toMap());
+                comp.setParameters(decodeParameters(comp.getOperation(), paramTlv));
             }
         } else if ((comp.getType() == TcapComponentType.RETURN_RESULT_LAST || comp.getType() == TcapComponentType.RETURN_RESULT_NOT_LAST)
                 && children.size() >= 2) {
@@ -274,7 +278,7 @@ public final class TcapBerCodec {
                 if (resultSeq.getChildren().size() >= 2) {
                     BerTlv paramTlv = resultSeq.getChildren().get(1);
                     comp.setBerHex(paramTlv.toHex());
-                    comp.setParameters(paramTlv.toMap());
+                    comp.setParameters(decodeParameters(comp.getOperation(), paramTlv));
                 }
             }
         }
@@ -323,6 +327,52 @@ public final class TcapBerCodec {
             case InapCamelCodec.OP_SPECIALIZED_RESOURCE_REPORT -> "specializedResourceReport";
             default -> "opcode_" + opcode;
         };
+    }
+
+    /**
+     * Encodes structured INAP/CAMEL component parameters into an ASN.1 BER TLV for the given operation.
+     */
+    public static BerTlv encodeParameters(String operation, Map<String, Object> params) {
+        return encodeParametersFromMap(parseOpcode(operation), params != null ? params : Collections.emptyMap());
+    }
+
+    /**
+     * Decodes an ASN.1 BER parameter TLV into a semantic parameter map for known INAP/CAMEL operations,
+     * falling back to raw tag-indexed TLV decoding.
+     */
+    public static Map<String, Object> decodeParameters(String operation, BerTlv paramTlv) {
+        if (paramTlv == null) {
+            return new LinkedHashMap<>();
+        }
+        Map<String, Object> map = new LinkedHashMap<>(paramTlv.toMap());
+        int opcode = parseOpcode(operation);
+        try {
+            if (opcode == InapCamelCodec.OP_INITIAL_DP) {
+                InapCamelCodec.InitialDPData idp = InapCamelCodec.decodeInitialDP(paramTlv);
+                map.put("serviceKey", idp.serviceKey());
+                if (idp.calledPartyNumber() != null) map.put("calledPartyNumber", idp.calledPartyNumber());
+                if (idp.callingPartyNumber() != null) map.put("callingPartyNumber", idp.callingPartyNumber());
+            } else if (opcode == InapCamelCodec.OP_CONNECT) {
+                String dest = InapCamelCodec.decodeConnect(paramTlv);
+                if (dest != null) map.put("destinationRoutingAddress", dest);
+            } else if (opcode == InapCamelCodec.OP_APPLY_CHARGING) {
+                map.put("maxCallPeriodDuration", InapCamelCodec.decodeApplyCharging(paramTlv));
+            } else if (opcode == InapCamelCodec.OP_PLAY_ANNOUNCEMENT) {
+                InapCamelCodec.PlayAnnouncementData pa = InapCamelCodec.decodePlayAnnouncement(paramTlv);
+                map.put("messageId", pa.messageId());
+                map.put("numberOfRepetitions", pa.numberOfLoops());
+                map.put("requestAnnouncementCompleteNotification", pa.requestAnnouncementComplete());
+            } else if (opcode == InapCamelCodec.OP_PROMPT_AND_COLLECT_USER_INFORMATION) {
+                InapCamelCodec.PromptAndCollectData pc = InapCamelCodec.decodePromptAndCollectUserInfo(paramTlv);
+                map.put("messageId", pc.messageId());
+                map.put("minDigits", pc.minDigits());
+                map.put("maxDigits", pc.maxDigits());
+                if (pc.endOfReplyDigit() != null) map.put("endOfReplyDigit", pc.endOfReplyDigit());
+            }
+        } catch (Exception ignored) {
+            // Keep raw BER tag map fallback
+        }
+        return map;
     }
 
     private static BerTlv encodeParametersFromMap(int opcode, Map<String, Object> params) {

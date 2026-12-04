@@ -351,4 +351,25 @@ python3 demo/test-scp-call.py
 python3 demo/test-scp-call.py --transport tcp
 ```
 
+---
 
+## Pluggable TCAP Serialization Strategies
+
+TCAP-over-SIP payloads support three pluggable `TcapSerializer` strategies (`net.pilgrim.sgw.serialization`), selectable via configuration (`sgw.serialization-format`) and negotiated dynamically per SIP request via `Content-Type` and `Accept` headers:
+
+| Strategy (`sgw.serialization-format`) | Class | SIP `Content-Type` | Wire Format |
+| :--- | :--- | :--- | :--- |
+| `full-json` *(default)* | `FullJsonTcapSerializer` | `application/json` (also `application/tcap+json`) | Pure JSON TCAP envelope + JSON `parameters` (no binary BER fields) |
+| `json-binary-inap` | `JsonBinaryInapTcapSerializer` | `application/tcap+json;payload=ber` (also `application/vnd.tcap.json-ber`) | JSON TCAP envelope + Base64-encoded ASN.1 BER INAP/CAMEL payload (`berBase64`, no text `parameters`) |
+| `full-binary` | `FullBinaryTcapSerializer` | `application/vnd.3gpp.tcap` (also `application/tcap+ber`, `application/ber`) | Pure ITU-T Q.773 ASN.1 BER binary TCAP envelope + binary INAP/CAMEL payloads |
+
+### Configuration
+```properties
+# Options: full-json (default), json-binary-inap, full-binary
+sgw.serialization-format=full-json
+```
+
+### Content Negotiation
+- **Inbound decoding**: `TcapSerializerRegistry` matches the request's `Content-Type` (with raw-byte sniffing fallback for ITU-T Q.773 tags `0x61`/`0x62`/`0x64`/`0x65`/`0x67` vs JSON `{`).
+- **Outbound encoding**: Responses honor the request's `Accept` header first, then mirror the request's `Content-Type`, then fall back to `sgw.serialization-format`.
+- **Custom strategies**: Register any Micronaut `@Singleton` implementing `TcapSerializer` and it is automatically discovered by `TcapSerializerRegistry`.

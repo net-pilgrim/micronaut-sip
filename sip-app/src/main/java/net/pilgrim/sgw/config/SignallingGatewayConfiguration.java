@@ -1,6 +1,7 @@
 package net.pilgrim.sgw.config;
 
 import io.micronaut.context.annotation.ConfigurationProperties;
+import net.pilgrim.sgw.serialization.TcapSerializationFormat;
 
 /**
  * Configuration properties for the Dummy Signalling Gateway (TCAP over SIP).
@@ -22,6 +23,7 @@ public class SignallingGatewayConfiguration {
     private boolean enabled = true;
     private String uriPrefix = "sgw";
     private DeliveryMode deliveryMode = DeliveryMode.BOTH;
+    private TcapSerializationFormat serializationFormat = TcapSerializationFormat.FULL_JSON;
     private long dialogueTtlSeconds = 300;
     private String defaultApplicationContext = "dummy-map-v3";
     private String advertisedIp;
@@ -114,6 +116,14 @@ public class SignallingGatewayConfiguration {
 
     public void setUriPrefix(String uriPrefix) {
         this.uriPrefix = uriPrefix;
+    }
+
+    public TcapSerializationFormat getSerializationFormat() {
+        return serializationFormat;
+    }
+
+    public void setSerializationFormat(TcapSerializationFormat serializationFormat) {
+        this.serializationFormat = serializationFormat;
     }
 
     public DeliveryMode getDeliveryMode() {

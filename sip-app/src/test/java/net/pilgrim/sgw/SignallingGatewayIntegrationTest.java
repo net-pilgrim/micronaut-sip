@@ -520,7 +520,7 @@ class SignallingGatewayIntegrationTest {
                 .from("<sip:gsm-msc@127.0.0.1>;tag=" + UUID.randomUUID())
                 .to("<sip:sgw@127.0.0.1>")
                 .callId(callId)
-                .contentType("application/json")
+                .contentType(net.pilgrim.sgw.serialization.JsonBinaryInapTcapSerializer.CONTENT_TYPE)
                 .body(jsonCodec.encode(begin))
                 .build();
 
@@ -534,10 +534,11 @@ class SignallingGatewayIntegrationTest {
 
         TcapComponent achComp = contMsg.getComponents().get(0);
         assertEquals("applyCharging", achComp.getOperation());
-        assertNotNull(achComp.getBerHex(), "Response component should include ASN.1 BER payload hex");
+        assertNotNull(achComp.getBerBase64(), "Response component should include ASN.1 BER payload Base64");
 
-        // Verify the gateway's returned BER hex decodes properly as ASN.1 BER
-        net.pilgrim.sgw.asn1.BerTlv achDecoded = net.pilgrim.sgw.asn1.BerCodec.decodeHex(achComp.getBerHex());
+        // Verify the gateway's returned BER payload decodes properly as ASN.1 BER
+        byte[] achBer = java.util.Base64.getDecoder().decode(achComp.getBerBase64());
+        net.pilgrim.sgw.asn1.BerTlv achDecoded = net.pilgrim.sgw.asn1.BerCodec.decode(achBer);
         assertNotNull(achDecoded);
         int duration = net.pilgrim.sgw.asn1.inap.InapCamelCodec.decodeApplyCharging(achDecoded);
         assertEquals(300, duration);
