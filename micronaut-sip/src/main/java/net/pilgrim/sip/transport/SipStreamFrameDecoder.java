@@ -23,7 +23,7 @@ import java.util.regex.Pattern;
 public class SipStreamFrameDecoder extends ByteToMessageDecoder {
 
     private static final Logger LOG = LoggerFactory.getLogger(SipStreamFrameDecoder.class);
-    private static final Pattern CONTENT_LENGTH_PATTERN = Pattern.compile("(?im)^(?:Content-Length|l)\\s*:\\s*(\\d+)");
+    private static final Pattern CONTENT_LENGTH_PATTERN = Pattern.compile("(?im)^(?:Content-Length|l)\\s*:\\s*([^\\r\\n]+)");
 
     private final SipParser parser;
     private final SipTransport transport;
