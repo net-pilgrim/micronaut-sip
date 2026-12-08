@@ -32,7 +32,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build and Run Tests
-        run: ./gradlew -PbuildNumber=${{ github.run_number }} check test --info
+        run: ./gradlew -PbuildNumber=${{ github.run_number }} check test --continue --info
 
       - name: Archive Test Reports
         if: always()
@@ -42,6 +42,117 @@ jobs:
           path: |
             **/build/reports/tests/
             **/build/test-results/
+
+      - name: Build Test Reports Site
+        if: always() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && github.event_name != 'pull_request'
+        run: |
+          mkdir -p _site
+          for report_dir in */build/reports/tests/test; do
+            if [ -d "$report_dir" ]; then
+              mod=$(echo "$report_dir" | cut -d'/' -f1)
+              mkdir -p "_site/$mod"
+              cp -r "$report_dir/"* "_site/$mod/"
+            fi
+          done
+          python3 -c '
+          import os, glob, xml.etree.ElementTree as ET
+          modules = []
+          total_tests = total_failures = total_errors = total_skipped = 0
+          for xml_path in glob.glob("*/build/test-results/test/TEST-*.xml"):
+              mod = xml_path.split(os.sep)[0]
+              try:
+                  tree = ET.parse(xml_path)
+                  root = tree.getroot()
+                  tests = int(root.attrib.get("tests", 0))
+                  failures = int(root.attrib.get("failures", 0))
+                  errors = int(root.attrib.get("errors", 0))
+                  skipped = int(root.attrib.get("skipped", 0))
+                  # aggregate per module or suite
+              except Exception:
+                  pass
+          # Let us properly sum per module by finding all xmls per module
+          mod_stats = {}
+          for mod_dir in glob.glob("*/build/test-results/test"):
+              mod = mod_dir.split(os.sep)[0]
+              t = f = e = s = 0
+              for xml_path in glob.glob(os.path.join(mod_dir, "TEST-*.xml")):
+                  try:
+                      root = ET.parse(xml_path).getroot()
+                      t += int(root.attrib.get("tests", 0))
+                      f += int(root.attrib.get("failures", 0))
+                      e += int(root.attrib.get("errors", 0))
+                      s += int(root.attrib.get("skipped", 0))
+                  except Exception:
+                      pass
+              if os.path.exists(os.path.join("_site", mod)):
+                  mod_stats[mod] = {"tests": t, "failures": f, "errors": e, "skipped": s}
+                  total_tests += t
+                  total_failures += f
+                  total_errors += e
+                  total_skipped += s
+
+          html = f"""<!DOCTYPE html>
+          <html>
+          <head>
+              <meta charset="utf-8">
+              <title>Test Reports - Run ${{ github.run_number }}</title>
+              <style>
+                  body {{ font-family: sans-serif; margin: 40px; background: #f4f6f9; color: #333; }}
+                  h1, h2 {{ color: #111; }}
+                  .meta {{ background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); margin-bottom: 20px; }}
+                  table {{ width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }}
+                  th, td {{ padding: 12px 15px; text-align: left; border-bottom: 1px solid #eee; }}
+                  th {{ background: #007bff; color: #fff; }}
+                  tr:hover {{ background: #f1f1f1; }}
+              </style>
+          </head>
+          <body>
+              <h1>Test Reports Dashboard</h1>
+              <div class="meta">
+                  <p><strong>Commit SHA:</strong> ${{ github.sha }}</p>
+                  <p><strong>Run Number:</strong> ${{ github.run_number }}</p>
+                  <p><strong>Total Tests:</strong> {total_tests} | <strong>Failures:</strong> {total_failures} | <strong>Errors:</strong> {total_errors} | <strong>Skipped:</strong> {total_skipped}</p>
+              </div>
+              <h2>Modules</h2>
+              <table>
+                  <thead>
+                      <tr>
+                          <th>Module</th>
+                          <th>Tests</th>
+                          <th>Failures</th>
+                          <th>Errors</th>
+                          <th>Skipped</th>
+                          <th>Report</th>
+                      </tr>
+                  </thead>
+                  <tbody>
+          """
+          for mod, stats in sorted(mod_stats.items()):
+              html += f"""
+                      <tr>
+                          <td><strong>{mod}</strong></td>
+                          <td>{stats["tests"]}</td>
+                          <td>{stats["failures"]}</td>
+                          <td>{stats["errors"]}</td>
+                          <td>{stats["skipped"]}</td>
+                          <td><a href="./{mod}/index.html">View Report</a></td>
+                      </tr>
+              """
+          html += """
+                  </tbody>
+              </table>
+          </body>
+          </html>
+          """
+          with open("_site/index.html", "w") as f:
+              f.write(html)
+          '
+
+      - name: Upload Pages Artifact
+        if: always() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
 
   publish:
     name: Publish Library to GitHub Packages
@@ -75,3 +186,22 @@ jobs:
           :micronaut-mrcp:publishAllPublicationsToGitHubPackagesRepository
           :micronaut-vxml:publishAllPublicationsToGitHubPackagesRepository
           :micronaut-msml:publishAllPublicationsToGitHubPackagesRepository
+
+  deploy-pages:
+    name: Deploy Test Reports to GitHub Pages
+    needs: build-and-test
+    if: always() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && github.event_name != 'pull_request'
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
