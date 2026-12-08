@@ -54,23 +54,17 @@ jobs:
               cp -r "$report_dir/"* "_site/$mod/"
             fi
           done
+          for jacoco_dir in */build/reports/jacoco/test/html; do
+            if [ -d "$jacoco_dir" ]; then
+              mod=$(echo "$jacoco_dir" | cut -d'/' -f1)
+              mkdir -p "_site/$mod/coverage"
+              cp -r "$jacoco_dir/"* "_site/$mod/coverage/"
+            fi
+          done
           python3 -c '
           import os, glob, xml.etree.ElementTree as ET
           modules = []
           total_tests = total_failures = total_errors = total_skipped = 0
-          for xml_path in glob.glob("*/build/test-results/test/TEST-*.xml"):
-              mod = xml_path.split(os.sep)[0]
-              try:
-                  tree = ET.parse(xml_path)
-                  root = tree.getroot()
-                  tests = int(root.attrib.get("tests", 0))
-                  failures = int(root.attrib.get("failures", 0))
-                  errors = int(root.attrib.get("errors", 0))
-                  skipped = int(root.attrib.get("skipped", 0))
-                  # aggregate per module or suite
-              except Exception:
-                  pass
-          # Let us properly sum per module by finding all xmls per module
           mod_stats = {}
           for mod_dir in glob.glob("*/build/test-results/test"):
               mod = mod_dir.split(os.sep)[0]
@@ -90,6 +84,46 @@ jobs:
                   total_failures += f
                   total_errors += e
                   total_skipped += s
+
+          # Parse JaCoCo XML reports for coverage
+          jacoco_stats = {}
+          total_line_missed = total_line_covered = 0
+          total_branch_missed = total_branch_covered = 0
+          for xml_path in glob.glob("*/build/reports/jacoco/test/jacocoTestReport.xml"):
+              mod = xml_path.split(os.sep)[0]
+              try:
+                  tree = ET.parse(xml_path)
+                  root = tree.getroot()
+                  line_missed = line_covered = branch_missed = branch_covered = 0
+                  for child in root:
+                      if child.tag == "counter":
+                          c_type = child.attrib.get("type")
+                          if c_type == "LINE":
+                              line_missed = int(child.attrib.get("missed", 0))
+                              line_covered = int(child.attrib.get("covered", 0))
+                          elif c_type == "BRANCH":
+                              branch_missed = int(child.attrib.get("missed", 0))
+                              branch_covered = int(child.attrib.get("covered", 0))
+                  total_l = line_missed + line_covered
+                  line_pct = (line_covered / total_l * 100) if total_l > 0 else 0.0
+                  total_b = branch_missed + branch_covered
+                  branch_pct = (branch_covered / total_b * 100) if total_b > 0 else 0.0
+                  jacoco_stats[mod] = {
+                      "line_pct": line_pct,
+                      "branch_pct": branch_pct,
+                      "has_coverage": True
+                  }
+                  total_line_missed += line_missed
+                  total_line_covered += line_covered
+                  total_branch_missed += branch_missed
+                  total_branch_covered += branch_covered
+              except Exception:
+                  pass
+
+          tot_l_all = total_line_missed + total_line_covered
+          overall_line_pct = (total_line_covered / tot_l_all * 100) if tot_l_all > 0 else 0.0
+          tot_b_all = total_branch_missed + total_branch_covered
+          overall_branch_pct = (total_branch_covered / tot_b_all * 100) if tot_b_all > 0 else 0.0
 
           html = f"""<!DOCTYPE html>
           <html>
@@ -112,6 +146,7 @@ jobs:
                   <p><strong>Commit SHA:</strong> ${{ github.sha }}</p>
                   <p><strong>Run Number:</strong> ${{ github.run_number }}</p>
                   <p><strong>Total Tests:</strong> {total_tests} | <strong>Failures:</strong> {total_failures} | <strong>Errors:</strong> {total_errors} | <strong>Skipped:</strong> {total_skipped}</p>
+                  <p><strong>Overall Line Coverage:</strong> {overall_line_pct:.2f}% | <strong>Overall Branch Coverage:</strong> {overall_branch_pct:.2f}%</p>
               </div>
               <h2>Modules</h2>
               <table>
@@ -122,12 +157,18 @@ jobs:
                           <th>Failures</th>
                           <th>Errors</th>
                           <th>Skipped</th>
+                          <th>Coverage</th>
                           <th>Report</th>
                       </tr>
                   </thead>
                   <tbody>
           """
           for mod, stats in sorted(mod_stats.items()):
+              cov = jacoco_stats.get(mod, {})
+              if cov.get("has_coverage"):
+                  cov_str = f"""{cov["line_pct"]:.2f}% (Branch: {cov["branch_pct"]:.2f}%) <a href="./{mod}/coverage/index.html">Coverage</a>"""
+              else:
+                  cov_str = "N/A"
               html += f"""
                       <tr>
                           <td><strong>{mod}</strong></td>
@@ -135,6 +176,7 @@ jobs:
                           <td>{stats["failures"]}</td>
                           <td>{stats["errors"]}</td>
                           <td>{stats["skipped"]}</td>
+                          <td>{cov_str}</td>
                           <td><a href="./{mod}/index.html">View Report</a></td>
                       </tr>
               """
