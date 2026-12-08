@@ -22,6 +22,15 @@ subprojects {
         }
         tasks.named("jacocoTestReport") {
             dependsOn(tasks.named("test"))
+            classDirectories.setFrom(files(classDirectories.files.collect {
+                fileTree(dir: it, exclude: [
+                    '**/*$*Definition*',
+                    '**/*$*Introspection*',
+                    '**/*$*Intercepted*',
+                    '**/*$*Exec*',
+                    '**/*$*Reference*'
+                ])
+            }))
             reports {
                 xml.required = true
                 html.required = true
