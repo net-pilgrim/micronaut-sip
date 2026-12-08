@@ -72,7 +72,7 @@ public final class RtpMediaSession implements Closeable {
         this.channel = Objects.requireNonNull(channel, "channel");
         this.portManager = Objects.requireNonNull(portManager, "portManager");
         this.incomingSink = Objects.requireNonNull(incomingSink, "incomingSink");
-        this.codec = initialCodec != null ? initialCodec : new G711UlawCodec();
+        this.codec = initialCodec != null ? initialCodec.newInstance() : new G711UlawCodec();
         this.remoteAddress = initialRemoteAddress;
         this.packetizer = new RtpPacketizer(codec.payloadType(), codec.clockRate());
         this.rfc4733Handler.addListener(this::notifyDtmfListeners);
@@ -99,8 +99,16 @@ public final class RtpMediaSession implements Closeable {
         return codec;
     }
 
-    public void setCodec(RtpCodec codec) {
-        this.codec = Objects.requireNonNull(codec, "codec");
+    public void setCodec(RtpCodec newCodec) {
+        RtpCodec instance = Objects.requireNonNull(newCodec, "codec").newInstance();
+        RtpCodec prev = this.codec;
+        this.codec = instance;
+        if (prev != null && prev != instance) {
+            try {
+                prev.close();
+            } catch (Exception ignored) {
+            }
+        }
     }
 
     public RtpPacketizer getPacketizer() {
@@ -125,7 +133,7 @@ public final class RtpMediaSession implements Closeable {
     public Flux<AudioFrame> incomingAudioFrames() {
         return incomingPackets().map(inbound -> {
             byte[] pcm = codec.decodeToPcm16Le(inbound.packet().getPayload());
-            return new AudioFrame(callId, pcm, codec.clockRate(), 1,
+            return new AudioFrame(callId, pcm, codec.sampleRate(), 1,
                     inbound.packet().getTimestamp(), inbound.packet().getSequenceNumber(),
                     AudioFrame.Direction.INBOUND);
         });
@@ -194,7 +202,7 @@ public final class RtpMediaSession implements Closeable {
         if (!inboundProcessors.isEmpty() || inbandDtmfEnabled) {
             try {
                 byte[] pcm = codec.decodeToPcm16Le(inbound.packet().getPayload());
-                AudioFrame frame = new AudioFrame(callId, pcm, codec.clockRate(), 1,
+                AudioFrame frame = new AudioFrame(callId, pcm, codec.sampleRate(), 1,
                         inbound.packet().getTimestamp(), inbound.packet().getSequenceNumber(),
                         AudioFrame.Direction.INBOUND);
 
@@ -252,7 +260,7 @@ public final class RtpMediaSession implements Closeable {
     public Mono<Void> sendAudioFrame(byte[] pcm16Le, boolean marker) {
         Objects.requireNonNull(pcm16Le, "pcm16Le");
         if (!outboundProcessors.isEmpty()) {
-            AudioFrame frame = new AudioFrame(callId, pcm16Le, codec.clockRate(), 1,
+            AudioFrame frame = new AudioFrame(callId, pcm16Le, codec.sampleRate(), 1,
                     packetizer.getCurrentTimestamp(), packetizer.getCurrentSequenceNumber(),
                     AudioFrame.Direction.OUTBOUND);
             for (AudioProcessor processor : outboundProcessors) {
@@ -459,7 +467,7 @@ public final class RtpMediaSession implements Closeable {
      * Generates and plays dual-tone DTMF audio inband over the media channel.
      */
     public void sendDtmfTone(char digit, int durationMs) {
-        byte[] pcm = DtmfToneGenerator.generateTone(digit, durationMs, codec.clockRate());
+        byte[] pcm = DtmfToneGenerator.generateTone(digit, durationMs, codec.sampleRate());
         playAudio(pcm, null);
     }
 
@@ -469,6 +477,10 @@ public final class RtpMediaSession implements Closeable {
             stopAudio();
             stopRecording();
             incomingSink.tryEmitComplete();
+            try {
+                codec.close();
+            } catch (Exception ignored) {
+            }
             channel.close().addListener(f -> portManager.releasePort(localPort));
         }
     }

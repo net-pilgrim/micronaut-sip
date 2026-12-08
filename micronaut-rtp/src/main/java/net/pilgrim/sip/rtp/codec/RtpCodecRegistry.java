@@ -10,6 +10,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public final class RtpCodecRegistry {
 
     private final Map<Integer, RtpCodec> codecsByPayloadType = new ConcurrentHashMap<>();
+    private final Map<String, RtpCodec> codecsByName = new ConcurrentHashMap<>();
 
     public RtpCodecRegistry register(RtpCodec codec) {
         if (codec == null) {
@@ -23,6 +24,7 @@ public final class RtpCodecRegistry {
         if (existing != null) {
             throw new IllegalStateException("payloadType " + payloadType + " already registered: " + existing.name());
         }
+        codecsByName.putIfAbsent(codec.name(), codec);
         return this;
     }
 
@@ -30,10 +32,39 @@ public final class RtpCodecRegistry {
         return Optional.ofNullable(codecsByPayloadType.get(payloadType));
     }
 
+    public Optional<RtpCodec> createByPayloadType(int payloadType) {
+        return findByPayloadType(payloadType).map(RtpCodec::newInstance);
+    }
+
+    public Optional<RtpCodec> findByName(String name) {
+        if (name == null) {
+            return Optional.empty();
+        }
+        return Optional.ofNullable(codecsByName.get(name));
+    }
+
     public static RtpCodecRegistry withG711Defaults() {
         return new RtpCodecRegistry()
                 .register(new G711UlawCodec())
                 .register(new G711AlawCodec());
     }
-}
 
+    public static RtpCodecRegistry withStandardDefaults() {
+        RtpCodecRegistry registry = new RtpCodecRegistry()
+                .register(new G711UlawCodec())
+                .register(new G711AlawCodec())
+                .register(new G722Codec());
+
+        if (AmrNbCodec.isNativeAvailable()) {
+            try {
+                registry.register(new AmrNbCodec());
+            } catch (Throwable ignored) {}
+        }
+        if (AmrWbCodec.isNativeAvailable()) {
+            try {
+                registry.register(new AmrWbCodec());
+            } catch (Throwable ignored) {}
+        }
+        return registry;
+    }
+}

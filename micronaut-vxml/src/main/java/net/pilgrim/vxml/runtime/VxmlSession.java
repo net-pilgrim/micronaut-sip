@@ -698,6 +698,56 @@ public class VxmlSession implements VxmlInterpreter {
         LOG.info("Processing <goto next='{}'> for Call-ID: {}", target, callId);
         emit(VxmlTraceEvent.Type.TRANSITION, Map.of("target", target));
 
+        if (target.startsWith("nextitem:")) {
+            String itemName = target.substring("nextitem:".length());
+            if (currentForm != null) {
+                for (VxmlFormItem item : currentForm.getItems()) {
+                    if (itemName.equals(item.getName())) {
+                        if (item instanceof VxmlBlock block) {
+                            String blockKey = getItemKey(block);
+                            executedBlocks.add(blockKey);
+                            executeExecutablesAsync(block.getExecutables(), 0, control -> {
+                                if (control.isExit()) {
+                                    terminate();
+                                } else if (control.isGoto()) {
+                                    handleGoto(control.getGotoTarget());
+                                } else {
+                                    runFia();
+                                }
+                            });
+                            return;
+                        } else if (item instanceof VxmlField field) {
+                            activeField = field;
+                            dtmfBuffer.setLength(0);
+                            byte[] promptAudio = renderPrompts(field.getPrompts());
+                            boolean bargeIn = isBargeInAllowed(field.getPrompts());
+                            long timeoutMs = getPromptTimeout(field.getPrompts());
+                            setState(State.WAITING_FOR_INPUT);
+                            startNoInputTimer(timeoutMs);
+                            if (promptAudio.length > 0 && media != null) {
+                                media.playAudio(promptAudio, bargeIn, () -> {});
+                            }
+                            return;
+                        } else if (item instanceof VxmlRecord record) {
+                            activeRecord = record;
+                            activeField = null;
+                            byte[] promptAudio = renderPrompts(record.getPrompts());
+                            boolean bargeIn = isBargeInAllowed(record.getPrompts());
+                            if (promptAudio.length > 0 && media != null) {
+                                setState(State.RUNNING);
+                                media.playAudio(promptAudio, bargeIn, () -> startRecordPhase(record));
+                            } else {
+                                startRecordPhase(record);
+                            }
+                            return;
+                        }
+                    }
+                }
+            }
+            runFia();
+            return;
+        }
+
         if (target.startsWith("#")) {
             Optional<VxmlForm> nextForm = currentDoc.findForm(target);
             if (nextForm.isPresent()) {
@@ -778,7 +828,10 @@ public class VxmlSession implements VxmlInterpreter {
                 }
                 case VxmlGoto gotoNode -> {
                     if (onComplete != null) {
-                        onComplete.accept(FlowControl.gotoTarget(gotoNode.getNext()));
+                        String target = (gotoNode.getNextItem() != null && !gotoNode.getNextItem().isBlank())
+                                ? "nextitem:" + gotoNode.getNextItem()
+                                : gotoNode.getNext();
+                        onComplete.accept(FlowControl.gotoTarget(target));
                     }
                     return;
                 }

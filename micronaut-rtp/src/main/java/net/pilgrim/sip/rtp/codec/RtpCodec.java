@@ -5,7 +5,7 @@ package net.pilgrim.sip.rtp.codec;
  * <p>
  * Input/output PCM uses signed 16-bit little-endian samples.
  */
-public interface RtpCodec {
+public interface RtpCodec extends AutoCloseable {
 
     String name();
 
@@ -13,8 +13,20 @@ public interface RtpCodec {
 
     int clockRate();
 
+    default int sampleRate() {
+        return clockRate();
+    }
+
+    default RtpCodec newInstance() {
+        return this;
+    }
+
     byte[] encodePcm16Le(byte[] pcm16Le);
 
     byte[] decodeToPcm16Le(byte[] payload);
+
+    @Override
+    default void close() {
+    }
 }
 
