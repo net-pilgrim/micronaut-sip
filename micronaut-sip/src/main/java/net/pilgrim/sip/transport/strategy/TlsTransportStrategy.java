@@ -95,7 +95,7 @@ public class TlsTransportStrategy extends AbstractStreamTransportStrategy {
                     ch.pipeline().addLast("ssl", context.clientSslContext().newHandler(
                             ch.alloc(), destination.getHostString(), destination.getPort()));
                 }
-                ch.pipeline().addLast("streamDecoder", new SipStreamFrameDecoder(context.parser()));
+                ch.pipeline().addLast("streamDecoder", new SipStreamFrameDecoder(context.parser(), SipTransport.TLS));
                 ch.pipeline().addLast("streamEncoder", new SipStreamEncoder(context.encoder()));
                 ch.pipeline().addLast("clientHandler", clientHandler);
             }

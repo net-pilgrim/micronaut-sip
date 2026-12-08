@@ -5,7 +5,7 @@ import java.util.Objects;
 /**
  * VoiceXML {@code <audio src="..." expr="..." alt="..."/>} element.
  */
-public class VxmlAudio implements VxmlPromptContent, VxmlExecutable {
+public final class VxmlAudio implements VxmlPromptContent, VxmlExecutable {
 
     private final String src;
     private final String expr;

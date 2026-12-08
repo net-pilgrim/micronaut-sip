@@ -205,7 +205,6 @@ See the [RFC compliance matrix](docs/COMPLIANCE.md) for implemented standards an
 - See [docs/VOICEMAIL.md](docs/VOICEMAIL.md) for VoiceXML Voicemail & Answering Machine architecture, state machines, and 100 concurrent calls benchmark.
 - See [docs/MICRONAUT-NETANN.md](docs/MICRONAUT-NETANN.md) for RFC 4240 NetAnn announcement service architecture, parameter specs, and detailed call flows with sequence diagrams.
 - See [docs/TCAP-SGW.md](docs/TCAP-SGW.md) for Telecom Signalling Gateway (SGW) architecture simulating TCAP over SIP, ASN.1 BER encoding, and GSM MAP & CAMEL/INAP call flows with Mermaid sequence diagrams.
-- See [docs/janus/](docs/janus/README.md) for WebRTC browser gateway integration with Janus Gateway and RTP/VXML bridge.
 
 ---
 

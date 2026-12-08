@@ -3,7 +3,7 @@ package net.pilgrim.vxml.ast;
 /**
  * VoiceXML {@code <disconnect/>} element.
  */
-public class VxmlDisconnect implements VxmlExecutable {
+public final class VxmlDisconnect implements VxmlExecutable {
 
     @Override
     public String toString() {

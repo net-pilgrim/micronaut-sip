@@ -5,7 +5,7 @@ import java.util.Objects;
 /**
  * Represents an &lt;item&gt; in an SRGS grammar with repeat counts, weight, optional tag, and child node.
  */
-public class SrgsItem implements SrgsNode {
+public final class SrgsItem implements SrgsNode {
 
     private final SrgsNode child;
     private final int minRepeat;

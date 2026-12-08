@@ -40,8 +40,7 @@ public class DefaultMsmlMediaEngine implements MsmlMediaEngine {
     private final RtpMediaManager rtpMediaManager;
     private final MsmlConferenceManager conferenceManager;
     private final MsmlAudioLoader audioLoader;
-    private final ScheduledExecutorService scheduler = Executors.newScheduledThreadPool(4,
-            Thread.ofVirtual().name("msml-worker-", 0).factory());
+    private final ExecutorService dialogExecutor = Executors.newThreadPerTaskExecutor(Thread.ofVirtual().name("msml-worker-", 0).factory());
 
     private final Map<String, ActiveDialog> activeDialogs = new ConcurrentHashMap<>();
     private final List<Consumer<MsmlEvent>> eventListeners = new CopyOnWriteArrayList<>();
@@ -92,7 +91,7 @@ public class DefaultMsmlMediaEngine implements MsmlMediaEngine {
             } finally {
                 activeDialogs.remove(dialogId);
             }
-        }, scheduler);
+        }, dialogExecutor);
 
         return dialog.future();
     }
@@ -105,6 +104,11 @@ public class DefaultMsmlMediaEngine implements MsmlMediaEngine {
             dialog.cancel();
             LOG.info("Stopped active dialog: {}", dialogId);
         }
+    }
+
+    @jakarta.annotation.PreDestroy
+    public void close() {
+        dialogExecutor.close();
     }
 
     @Override

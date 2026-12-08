@@ -26,9 +26,15 @@ public class SipStreamFrameDecoder extends ByteToMessageDecoder {
     private static final Pattern CONTENT_LENGTH_PATTERN = Pattern.compile("(?im)^(?:Content-Length|l)\\s*:\\s*(\\d+)");
 
     private final SipParser parser;
+    private final SipTransport transport;
 
     public SipStreamFrameDecoder(SipParser parser) {
+        this(parser, SipTransport.TCP);
+    }
+
+    public SipStreamFrameDecoder(SipParser parser, SipTransport transport) {
         this.parser = parser;
+        this.transport = transport;
     }
 
     @Override
@@ -69,6 +75,13 @@ public class SipStreamFrameDecoder extends ByteToMessageDecoder {
         }
 
         if (headerEnd == -1) {
+            if (readableBytes > parser.getMaxMessageSizeBytes()) {
+                LOG.warn("Rejecting oversized stream header frame ({} bytes > {} max) from {}",
+                        readableBytes, parser.getMaxMessageSizeBytes(), ctx.channel().remoteAddress());
+                in.skipBytes(readableBytes);
+                ctx.close();
+                return;
+            }
             // Header block incomplete, wait for more chunks
             return;
         }
@@ -77,12 +90,21 @@ public class SipStreamFrameDecoder extends ByteToMessageDecoder {
         String headerText = in.toString(readerIndex, headerLength, StandardCharsets.UTF_8);
 
         // 3. Extract Content-Length
-        int contentLength = extractContentLength(headerText);
-        int totalMessageLength = headerLength + delimiterLength + contentLength;
+        long contentLength = extractContentLength(headerText);
+        if (contentLength < 0) {
+            LOG.warn("Rejecting invalid or negative Content-Length ({}) from {}",
+                    contentLength, ctx.channel().remoteAddress());
+            in.skipBytes(readableBytes);
+            ctx.close();
+            return;
+        }
+
+        long totalMessageLength = (long) headerLength + delimiterLength + contentLength;
 
         if (totalMessageLength > parser.getMaxMessageSizeBytes()) {
-            LOG.warn("Rejecting oversized TCP SIP frame ({} bytes > {} max) from {}",
+            LOG.warn("Rejecting oversized stream SIP frame ({} bytes > {} max) from {}",
                     totalMessageLength, parser.getMaxMessageSizeBytes(), ctx.channel().remoteAddress());
+            in.skipBytes(readableBytes);
             ctx.close();
             return;
         }
@@ -93,25 +115,31 @@ public class SipStreamFrameDecoder extends ByteToMessageDecoder {
         }
 
         // 4. We have the complete SIP message!
-        byte[] fullMessageBytes = new byte[totalMessageLength];
+        byte[] fullMessageBytes = new byte[(int) totalMessageLength];
         in.readBytes(fullMessageBytes);
 
         try {
-            InetSocketAddress remoteAddress = (InetSocketAddress) ctx.channel().remoteAddress();
+            InetSocketAddress remoteAddress = ctx.channel().remoteAddress() instanceof InetSocketAddress isa ? isa : null;
             SipMessage sipMessage = parser.parse(fullMessageBytes, remoteAddress);
-            sipMessage.setTransport(SipTransport.TCP);
+            sipMessage.setTransport(this.transport);
             out.add(sipMessage);
         } catch (Exception e) {
-            LOG.warn("Failed to parse TCP SIP message from {}: {}", ctx.channel().remoteAddress(), e.getMessage());
+            LOG.warn("Failed to parse stream SIP message from {}: {}", ctx.channel().remoteAddress(), e.getMessage());
         }
     }
 
-    private int extractContentLength(String headerText) {
+    private long extractContentLength(String headerText) {
         Matcher matcher = CONTENT_LENGTH_PATTERN.matcher(headerText);
         if (matcher.find()) {
             try {
-                return Integer.parseInt(matcher.group(1).trim());
-            } catch (NumberFormatException ignored) {}
+                long val = Long.parseLong(matcher.group(1).trim());
+                if (val < 0 || val > Integer.MAX_VALUE) {
+                    return -1;
+                }
+                return val;
+            } catch (NumberFormatException ignored) {
+                return -1;
+            }
         }
         return 0;
     }

@@ -8,7 +8,7 @@ import java.util.Objects;
 /**
  * VoiceXML {@code <noinput count="...">} event handler.
  */
-public class VxmlNoInput implements VxmlExecutable {
+public final class VxmlNoInput implements VxmlExecutable {
 
     private final int count;
     private final List<VxmlExecutable> executables;

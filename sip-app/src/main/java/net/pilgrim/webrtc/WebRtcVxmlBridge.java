@@ -10,12 +10,13 @@ import net.pilgrim.vxml.media.VxmlMedia;
 import net.pilgrim.vxml.runtime.VxmlSession;
 import net.pilgrim.vxml.speech.DefaultTtsClient;
 import net.pilgrim.vxml.speech.TtsClient;
+import net.pilgrim.sip.util.VirtualThreads;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import java.util.Map;
-import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CompletableFuture;
 
 @Singleton
 public class WebRtcVxmlBridge {
@@ -60,8 +61,8 @@ public class WebRtcVxmlBridge {
     }
 
     private void handleOffer(String vxmlUrl, String sdp, WebSocketSession wsSession) {
-        // Offload to separate thread pool to allow blocking TTS calls
-        CompletableFuture.runAsync(() -> {
+        // Offload to virtual thread to allow blocking TTS calls
+        VirtualThreads.run(() -> {
             try {
                 VxmlDocument doc = documentLoader.loadDocument(vxmlUrl);
                 wsSessions.put(wsSession.getId(), wsSession);
@@ -93,7 +94,7 @@ public class WebRtcVxmlBridge {
 
             } catch (Exception e) {
                 LOG.error("Error processing offer for VXML: {}", vxmlUrl, e);
-                sendError(wsSession, "VXML load failed: " + e.getMessage());
+                sendError(wsSession, "VXML load failed");
             }
         });
     }

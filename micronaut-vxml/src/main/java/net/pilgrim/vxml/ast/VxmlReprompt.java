@@ -3,7 +3,7 @@ package net.pilgrim.vxml.ast;
 /**
  * VoiceXML {@code <reprompt/>} element.
  */
-public class VxmlReprompt implements VxmlExecutable {
+public final class VxmlReprompt implements VxmlExecutable {
 
     @Override
     public String toString() {

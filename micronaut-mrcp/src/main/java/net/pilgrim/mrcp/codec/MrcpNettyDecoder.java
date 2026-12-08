@@ -19,6 +19,7 @@ public class MrcpNettyDecoder extends ByteToMessageDecoder {
 
     private static final Logger LOG = LoggerFactory.getLogger(MrcpNettyDecoder.class);
     private static final int MAX_MESSAGE_SIZE = 16 * 1024 * 1024; // 16 MB cap
+    private static final int MAX_START_LINE_SIZE = 4096;
 
     @Override
     protected void decode(ChannelHandlerContext ctx, ByteBuf in, List<Object> out) {
@@ -41,6 +42,11 @@ public class MrcpNettyDecoder extends ByteToMessageDecoder {
 
         if (lineEnd == -1) {
             // Full start line not arrived yet
+            if (in.readableBytes() > MAX_START_LINE_SIZE) {
+                LOG.warn("MRCP start line exceeds maximum allowed size {}, closing channel", MAX_START_LINE_SIZE);
+                in.skipBytes(in.readableBytes());
+                ctx.close();
+            }
             return;
         }
 
@@ -68,7 +74,7 @@ public class MrcpNettyDecoder extends ByteToMessageDecoder {
             return;
         }
 
-        if (messageLength > MAX_MESSAGE_SIZE) {
+        if (messageLength <= 0 || messageLength > MAX_MESSAGE_SIZE) {
             LOG.error("MRCP message length {} exceeds maximum allowed {}", messageLength, MAX_MESSAGE_SIZE);
             in.skipBytes(in.readableBytes());
             ctx.close();

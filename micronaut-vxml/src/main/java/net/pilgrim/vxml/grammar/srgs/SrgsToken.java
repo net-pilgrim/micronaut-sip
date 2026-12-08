@@ -5,7 +5,7 @@ import java.util.Objects;
 /**
  * Represents a literal token or phrase in an SRGS grammar (e.g. &lt;token&gt;yes&lt;/token&gt; or plain text).
  */
-public class SrgsToken implements SrgsNode {
+public final class SrgsToken implements SrgsNode {
 
     private final String text;
 

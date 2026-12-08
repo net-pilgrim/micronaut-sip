@@ -169,7 +169,11 @@ public class RtpMediaManager implements Closeable {
                 for (int p : failedPorts) {
                     portManager.releasePort(p);
                 }
-                sessions.put(callId, session);
+                RtpMediaSession existingSession = sessions.putIfAbsent(callId, session);
+                if (existingSession != null) {
+                    session.close();
+                    return existingSession;
+                }
                 return session;
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();

@@ -59,7 +59,7 @@ public class VxmlIntegrationTest {
     void testNonExistentVoiceXmlReturns404() {
         InetSocketAddress serverAddress = new InetSocketAddress("127.0.0.1", server.getPort());
         SipRequest invite = SipRequest.builder(SipMethod.INVITE, "sip:dialog@127.0.0.1:" + server.getPort()
-                        + ";voicexml=file:///non/existent/script.vxml")
+                        + ";voicexml=file:///var/vxml/non-existent.vxml")
                 .from("<sip:caller@127.0.0.1>;tag=call-vxml-102")
                 .to("<sip:dialog@127.0.0.1>")
                 .callId("test-vxml-404-" + UUID.randomUUID())

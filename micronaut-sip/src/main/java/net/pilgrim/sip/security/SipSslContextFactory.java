@@ -92,9 +92,6 @@ public final class SipSslContextFactory {
                 TrustManagerFactory tmf = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm());
                 tmf.init(trustStore);
                 builder.trustManager(tmf);
-            } else {
-                // Default to trustAll if running tests or development without configured truststore
-                builder.trustManager(InsecureTrustManagerFactory.INSTANCE);
             }
 
             if (config != null && config.getKeyStorePath() != null && !config.getKeyStorePath().isBlank()) {

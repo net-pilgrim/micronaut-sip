@@ -5,7 +5,7 @@ import java.util.Objects;
 /**
  * VoiceXML {@code <value expr="..."/>} element.
  */
-public class VxmlValue implements VxmlPromptContent, VxmlExecutable {
+public final class VxmlValue implements VxmlPromptContent, VxmlExecutable {
 
     private final String expr;
 

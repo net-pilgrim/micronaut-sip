@@ -5,7 +5,7 @@ import java.util.Objects;
 /**
  * Text content inside a {@code <prompt>}.
  */
-public class VxmlTextContent implements VxmlPromptContent {
+public final class VxmlTextContent implements VxmlPromptContent {
 
     private final String text;
 

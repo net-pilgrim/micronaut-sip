@@ -5,7 +5,7 @@ import java.util.Objects;
 /**
  * VoiceXML {@code <goto next="..." expr="..." nextitem="..."/>} element.
  */
-public class VxmlGoto implements VxmlExecutable {
+public final class VxmlGoto implements VxmlExecutable {
 
     private final String next;
     private final String expr;

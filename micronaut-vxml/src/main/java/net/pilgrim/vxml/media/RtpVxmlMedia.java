@@ -8,7 +8,7 @@ import java.util.function.Consumer;
 
 /**
  * VxmlMedia implementation that uses RTP for audio transport.
- * Bridges VXML sessions with RTP media sessions (e.g., from Janus Gateway via SIP).
+ * Bridges VXML sessions with RTP media sessions.
  */
 public class RtpVxmlMedia implements VxmlMedia {
     private static final Logger log = LoggerFactory.getLogger(RtpVxmlMedia.class);

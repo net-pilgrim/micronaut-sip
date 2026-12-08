@@ -169,13 +169,13 @@ public class SipRateLimitTest {
     void testIpRateLimiterEviction() {
         // Rate limiter with max 2 tracked IPs
         IpRateLimiter limiter = new IpRateLimiter(10.0, 5, 2);
-        limiter.tryConsume("1.1.1.1");
-        limiter.tryConsume("2.2.2.2");
+        assertTrue(limiter.tryConsume("1.1.1.1"));
+        assertTrue(limiter.tryConsume("2.2.2.2"));
         assertEquals(2, limiter.getTrackedIpCount());
 
-        // Adding 3rd IP should trigger eviction attempt
-        limiter.tryConsume("3.3.3.3");
-        assertTrue(limiter.getTrackedIpCount() >= 1);
+        // Hitting maxTrackedIps with a new IP when existing IPs are active (not idle) should reject new IP and keep count <= maxTrackedIps
+        assertFalse(limiter.tryConsume("3.3.3.3"), "New IP should be rejected when maxTrackedIps is reached and no idle buckets can be evicted");
+        assertTrue(limiter.getTrackedIpCount() <= 2, "Tracked IP count must not exceed maxTrackedIps");
     }
 
     @SipController

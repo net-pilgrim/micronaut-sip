@@ -8,7 +8,7 @@ import java.util.Objects;
 /**
  * VoiceXML {@code <if cond="...">} element with optional {@code <elseif>} and {@code <else>} branches.
  */
-public class VxmlIf implements VxmlExecutable {
+public final class VxmlIf implements VxmlExecutable {
 
     private final String cond;
     private final List<VxmlExecutable> thenExecutables;

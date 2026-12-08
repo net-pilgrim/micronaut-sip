@@ -8,7 +8,7 @@ import java.util.Objects;
 /**
  * VoiceXML {@code <filled mode="all|any" namelist="...">} action block.
  */
-public class VxmlFilled implements VxmlExecutable {
+public final class VxmlFilled implements VxmlExecutable {
 
     private final String mode;
     private final List<String> namelist;

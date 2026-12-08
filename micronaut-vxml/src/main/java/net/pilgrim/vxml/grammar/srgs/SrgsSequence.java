@@ -8,7 +8,7 @@ import java.util.Objects;
 /**
  * Represents an ordered sequence of SRGS nodes matched sequentially.
  */
-public class SrgsSequence implements SrgsNode {
+public final class SrgsSequence implements SrgsNode {
 
     private final List<SrgsNode> nodes;
 

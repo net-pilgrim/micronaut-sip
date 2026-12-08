@@ -102,37 +102,40 @@ public class SrgsMatcher {
     private List<String> collectAllDtmfExpansions(SrgsNode node, SrgsGrammar grammar, int depth) {
         if (node == null || depth > 10) return Collections.emptyList();
 
-        if (node instanceof SrgsToken token) {
-            return List.of(token.getText().replaceAll("\\s+", ""));
-        } else if (node instanceof SrgsItem item) {
-            return collectAllDtmfExpansions(item.getChild(), grammar, depth + 1);
-        } else if (node instanceof SrgsOneOf oneOf) {
-            List<String> results = new ArrayList<>();
-            for (SrgsNode child : oneOf.getItems()) {
-                results.addAll(collectAllDtmfExpansions(child, grammar, depth + 1));
-            }
-            return results;
-        } else if (node instanceof SrgsSequence seq) {
-            List<String> results = List.of("");
-            for (SrgsNode child : seq.getNodes()) {
-                List<String> childExpansions = collectAllDtmfExpansions(child, grammar, depth + 1);
-                if (childExpansions.isEmpty()) continue;
-                List<String> combined = new ArrayList<>();
-                for (String r : results) {
-                    for (String c : childExpansions) {
-                        combined.add(r + c);
-                    }
+        return switch (node) {
+            case SrgsToken token -> List.of(token.getText().replaceAll("\\s+", ""));
+            case SrgsItem item -> collectAllDtmfExpansions(item.getChild(), grammar, depth + 1);
+            case SrgsOneOf oneOf -> {
+                List<String> results = new ArrayList<>();
+                for (SrgsNode child : oneOf.getItems()) {
+                    results.addAll(collectAllDtmfExpansions(child, grammar, depth + 1));
                 }
-                results = combined;
+                yield results;
             }
-            return results;
-        } else if (node instanceof SrgsRuleRef ref) {
-            SrgsRule targetRule = grammar.getRule(ref.getRuleId());
-            if (targetRule != null) {
-                return collectAllDtmfExpansions(targetRule.getNode(), grammar, depth + 1);
+            case SrgsSequence seq -> {
+                List<String> results = List.of("");
+                for (SrgsNode child : seq.getNodes()) {
+                    List<String> childExpansions = collectAllDtmfExpansions(child, grammar, depth + 1);
+                    if (childExpansions.isEmpty()) continue;
+                    List<String> combined = new ArrayList<>();
+                    for (String r : results) {
+                        for (String c : childExpansions) {
+                            combined.add(r + c);
+                        }
+                    }
+                    results = combined;
+                }
+                yield results;
             }
-        }
-        return Collections.emptyList();
+            case SrgsRuleRef ref -> {
+                SrgsRule targetRule = grammar.getRule(ref.getRuleId());
+                if (targetRule != null) {
+                    yield collectAllDtmfExpansions(targetRule.getNode(), grammar, depth + 1);
+                }
+                yield Collections.emptyList();
+            }
+            case SrgsTag _ -> Collections.emptyList();
+        };
     }
 
     // ==========================================
@@ -144,24 +147,19 @@ public class SrgsMatcher {
             return -1;
         }
 
-        if (node instanceof SrgsToken token) {
-            return matchToken(token, tokenIdx, ctx);
-        } else if (node instanceof SrgsTag tag) {
-            if (tag.getContent() != null && !tag.getContent().isBlank()) {
-                capturedTags.add(tag.getContent());
+        return switch (node) {
+            case SrgsToken token -> matchToken(token, tokenIdx, ctx);
+            case SrgsTag tag -> {
+                if (tag.getContent() != null && !tag.getContent().isBlank()) {
+                    capturedTags.add(tag.getContent());
+                }
+                yield tokenIdx;
             }
-            return tokenIdx;
-        } else if (node instanceof SrgsItem item) {
-            return matchItem(item, tokenIdx, capturedTags, ctx, depth + 1);
-        } else if (node instanceof SrgsOneOf oneOf) {
-            return matchOneOf(oneOf, tokenIdx, capturedTags, ctx, depth + 1);
-        } else if (node instanceof SrgsSequence seq) {
-            return matchSequence(seq, tokenIdx, capturedTags, ctx, depth + 1);
-        } else if (node instanceof SrgsRuleRef ref) {
-            return matchRuleRef(ref, tokenIdx, capturedTags, ctx, depth + 1);
-        }
-
-        return -1;
+            case SrgsItem item -> matchItem(item, tokenIdx, capturedTags, ctx, depth + 1);
+            case SrgsOneOf oneOf -> matchOneOf(oneOf, tokenIdx, capturedTags, ctx, depth + 1);
+            case SrgsSequence seq -> matchSequence(seq, tokenIdx, capturedTags, ctx, depth + 1);
+            case SrgsRuleRef ref -> matchRuleRef(ref, tokenIdx, capturedTags, ctx, depth + 1);
+        };
     }
 
     private int matchToken(SrgsToken token, int tokenIdx, MatchContext ctx) {

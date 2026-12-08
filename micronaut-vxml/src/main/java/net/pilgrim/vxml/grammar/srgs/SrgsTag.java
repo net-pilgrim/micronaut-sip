@@ -5,7 +5,7 @@ import java.util.Objects;
 /**
  * Represents a semantic interpretation tag (&lt;tag&gt;...&lt;/tag&gt; or {...} in ABNF).
  */
-public class SrgsTag implements SrgsNode {
+public final class SrgsTag implements SrgsNode {
 
     private final String content;
 

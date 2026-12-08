@@ -8,7 +8,7 @@ import java.util.Objects;
 /**
  * VoiceXML {@code <prompt bargein="true|false" timeout="..." cond="..." count="...">} element.
  */
-public class VxmlPrompt implements VxmlExecutable {
+public final class VxmlPrompt implements VxmlExecutable {
 
     private final boolean bargeIn;
     private final long timeoutMs;

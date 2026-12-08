@@ -49,7 +49,7 @@ public class TcpTransportStrategy extends AbstractStreamTransportStrategy {
         return new ChannelInitializer<>() {
             @Override
             protected void initChannel(SocketChannel ch) {
-                ch.pipeline().addLast("streamDecoder", new SipStreamFrameDecoder(context.parser()));
+                ch.pipeline().addLast("streamDecoder", new SipStreamFrameDecoder(context.parser(), SipTransport.TCP));
                 ch.pipeline().addLast("streamEncoder", new SipStreamEncoder(context.encoder()));
                 ch.pipeline().addLast("clientHandler", clientHandler);
             }

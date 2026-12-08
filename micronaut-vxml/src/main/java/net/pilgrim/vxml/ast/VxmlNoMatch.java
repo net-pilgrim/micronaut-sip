@@ -8,7 +8,7 @@ import java.util.Objects;
 /**
  * VoiceXML {@code <nomatch count="...">} event handler.
  */
-public class VxmlNoMatch implements VxmlExecutable {
+public final class VxmlNoMatch implements VxmlExecutable {
 
     private final int count;
     private final List<VxmlExecutable> executables;

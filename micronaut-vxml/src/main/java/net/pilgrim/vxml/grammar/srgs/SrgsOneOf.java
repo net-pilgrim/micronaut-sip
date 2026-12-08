@@ -8,7 +8,7 @@ import java.util.Objects;
 /**
  * Represents a choice between alternative nodes (&lt;one-of&gt; in XML, | in ABNF).
  */
-public class SrgsOneOf implements SrgsNode {
+public final class SrgsOneOf implements SrgsNode {
 
     private final List<SrgsNode> items;
 

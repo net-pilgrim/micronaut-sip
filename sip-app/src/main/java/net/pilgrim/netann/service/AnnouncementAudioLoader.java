@@ -4,6 +4,7 @@ import io.micronaut.core.annotation.Nullable;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import net.pilgrim.netann.config.NetannConfiguration;
+import net.pilgrim.vxml.storage.NetworkAddressGuard;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -54,6 +55,14 @@ public class AnnouncementAudioLoader implements VxmlAudioLoader {
     private final NetannConfiguration config;
     private final Map<String, byte[]> provisionedPrompts = new ConcurrentHashMap<>();
 
+
+
+    private interface AudioSource {
+        byte[] load(String uri) throws FileNotFoundException, IOException;
+    }
+
+    private final Map<String, AudioSource> audioSources;
+
     public AnnouncementAudioLoader() {
         this(new NetannConfiguration());
     }
@@ -64,7 +73,75 @@ public class AnnouncementAudioLoader implements VxmlAudioLoader {
         // Register default built-in tones
         provisionedPrompts.put("welcome", generateTone(440, 1000));
         provisionedPrompts.put("busy", generateTone(480, 500));
+
+        this.audioSources = new ConcurrentHashMap<>();
+        
+        AudioSource toneSource = (uri) -> {
+            String spec = uri.substring(uri.lastIndexOf(':') + 1);
+            int freq = 440;
+            int durMs = 1000;
+            if (!spec.isBlank()) {
+                String[] parts = spec.split("[,;]");
+                try {
+                    freq = Integer.parseInt(parts[0].trim());
+                    if (parts.length > 1) {
+                        durMs = Integer.parseInt(parts[1].trim());
+                    }
+                } catch (NumberFormatException ignored) {}
+            }
+            return generateTone(freq, durMs);
+        };
+
+        audioSources.put("builtin", toneSource);
+        audioSources.put("tone", toneSource);
+        audioSources.put("tts", toneSource);
+
+        AudioSource provSource = (uri) -> {
+            String id = uri.startsWith("/provisioned/") ? uri.substring(13) : uri.substring(12);
+            id = id.trim().toLowerCase();
+            byte[] cached = provisionedPrompts.get(id);
+            if (cached != null) {
+                return cached;
+            }
+            InputStream cpIn = getClass().getResourceAsStream("/prompts/" + id + ".wav");
+            if (cpIn != null) {
+                try (cpIn) {
+                    return decodeWavOrPcm(readBoundedStream(cpIn, config.getMaxAudioSizeBytes()));
+                }
+            }
+            throw new FileNotFoundException("Provisioned announcement not found: " + id);
+        };
+        audioSources.put("provisioned", provSource);
+
+        AudioSource classpathSource = (uri) -> {
+            String resourcePath = uri.startsWith("classpath:") ? uri.substring(10) :
+                                  uri.startsWith("resource:") ? uri.substring(9) : uri;
+            if (!resourcePath.startsWith("/")) {
+                resourcePath = "/" + resourcePath;
+            }
+            InputStream in = getClass().getResourceAsStream(resourcePath);
+            if (in == null) {
+                throw new FileNotFoundException("Classpath announcement resource not found: " + resourcePath);
+            }
+            try (in) {
+                return decodeWavOrPcm(readBoundedStream(in, config.getMaxAudioSizeBytes()));
+            }
+        };
+        audioSources.put("classpath", classpathSource);
+        audioSources.put("resource", classpathSource);
+
+        AudioSource fileSource = (uri) -> {
+            String pathStr = uri.startsWith("file://") ? uri.substring(7) : uri;
+            return loadFileAudio(pathStr);
+        };
+        audioSources.put("file", fileSource);
+
+        AudioSource httpSource = (uri) -> loadHttpAudio(uri);
+        audioSources.put("http", httpSource);
+        audioSources.put("https", httpSource);
     }
+
+
 
     public NetannConfiguration getConfiguration() {
         return config;
@@ -92,76 +169,26 @@ public class AnnouncementAudioLoader implements VxmlAudioLoader {
 
         String uri = playUri.trim();
 
-        // 1. Built-in synthetic tones (useful for tests and synthetic prompts)
-        if (uri.startsWith("builtin:") || uri.startsWith("tone:")) {
-            String spec = uri.substring(uri.lastIndexOf(':') + 1);
-            int freq = 440;
-            int durMs = 1000;
-            if (!spec.isBlank()) {
-                String[] parts = spec.split("[,;]");
-                try {
-                    freq = Integer.parseInt(parts[0].trim());
-                    if (parts.length > 1) {
-                        durMs = Integer.parseInt(parts[1].trim());
-                    }
-                } catch (NumberFormatException ignored) {}
-            }
-            return generateTone(freq, durMs);
+        if (uri.startsWith("/provisioned/")) {
+            return audioSources.get("provisioned").load(uri);
+        }
+        if (uri.startsWith("/prompts/") || uri.startsWith("prompts/")) {
+            String p = uri.startsWith("/") ? uri : "/" + uri;
+            return audioSources.get("classpath").load(p);
+        }
+        if (uri.startsWith("/") || (uri.length() > 2 && uri.charAt(1) == ':')) {
+            return audioSources.get("file").load(uri);
         }
 
-        // 2. Provisioned announcement sequence (/provisioned/<id> per RFC 4240 §3.3)
-        if (uri.startsWith("/provisioned/") || uri.startsWith("provisioned:")) {
-            String id = uri.startsWith("/provisioned/") ? uri.substring(13) : uri.substring(12);
-            id = id.trim().toLowerCase();
-            byte[] cached = provisionedPrompts.get(id);
-            if (cached != null) {
-                return cached;
-            }
-            // Fallback to classpath resource prompts/<id>.wav
-            InputStream cpIn = getClass().getResourceAsStream("/prompts/" + id + ".wav");
-            if (cpIn != null) {
-                try (cpIn) {
-                    return decodeWavOrPcm(readBoundedStream(cpIn, config.getMaxAudioSizeBytes()));
-                }
-            }
-            throw new FileNotFoundException("Provisioned announcement not found: " + id);
-        }
-
-        // 3. Classpath resource (classpath:... or resource:... or /prompts/...)
-        String resourcePath = null;
-        if (uri.startsWith("classpath:")) {
-            resourcePath = uri.substring(10);
-        } else if (uri.startsWith("resource:")) {
-            resourcePath = uri.substring(9);
-        } else if (uri.startsWith("/prompts/") || uri.startsWith("prompts/")) {
-            resourcePath = uri.startsWith("/") ? uri : "/" + uri;
-        }
-
-        if (resourcePath != null) {
-            if (!resourcePath.startsWith("/")) {
-                resourcePath = "/" + resourcePath;
-            }
-            InputStream in = getClass().getResourceAsStream(resourcePath);
-            if (in == null) {
-                throw new FileNotFoundException("Classpath announcement resource not found: " + resourcePath);
-            }
-            try (in) {
-                return decodeWavOrPcm(readBoundedStream(in, config.getMaxAudioSizeBytes()));
+        int colonIdx = uri.indexOf(':');
+        if (colonIdx > 0 && colonIdx < 15) {
+            String scheme = uri.substring(0, colonIdx).toLowerCase();
+            AudioSource src = audioSources.get(scheme);
+            if (src != null) {
+                return src.load(uri);
             }
         }
 
-        // 4. File URL or direct local filesystem path
-        if (uri.startsWith("file://") || uri.startsWith("/") || (uri.length() > 2 && uri.charAt(1) == ':')) {
-            String pathStr = uri.startsWith("file://") ? uri.substring(7) : uri;
-            return loadFileAudio(pathStr);
-        }
-
-        // 5. HTTP / HTTPS URL
-        if (uri.startsWith("http://") || uri.startsWith("https://")) {
-            return loadHttpAudio(uri);
-        }
-
-        // 6. Check provisioned prompt by raw name or try loading as classpath resource
         byte[] cached = provisionedPrompts.get(uri.toLowerCase());
         if (cached != null) {
             return cached;
@@ -244,74 +271,11 @@ public class AnnouncementAudioLoader implements VxmlAudioLoader {
 
         // SSRF protection: DNS resolution and private/loopback/metadata IP blocking
         if (config.isSsrfProtectionEnabled()) {
-            try {
-                InetAddress[] addresses = InetAddress.getAllByName(host);
-                for (InetAddress addr : addresses) {
-                    if (isRestrictedIp(addr)) {
-                        throw new SecurityException("SSRF blocked: host '" + host + "' resolves to restricted address: " + addr.getHostAddress());
-                    }
-                }
-            } catch (java.net.UnknownHostException e) {
-                throw new SecurityException("Cannot resolve host '" + host + "': " + e.getMessage(), e);
-            }
+            NetworkAddressGuard.assertPublicHost(host);
         }
     }
 
-    private boolean isRestrictedIp(InetAddress addr) {
-        if (addr.isLoopbackAddress() || addr.isAnyLocalAddress() || addr.isLinkLocalAddress()
-                || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
-            return true;
-        }
 
-        byte[] raw = addr.getAddress();
-        if (raw.length == 4) {
-            int b0 = raw[0] & 0xFF;
-            int b1 = raw[1] & 0xFF;
-
-            // 0.0.0.0/8 (Current network)
-            if (b0 == 0) return true;
-            // 127.0.0.0/8 (Loopback)
-            if (b0 == 127) return true;
-            // 10.0.0.0/8 (Private RFC 1918)
-            if (b0 == 10) return true;
-            // 172.16.0.0/12 (Private RFC 1918)
-            if (b0 == 172 && (b1 >= 16 && b1 <= 31)) return true;
-            // 192.168.0.0/16 (Private RFC 1918)
-            if (b0 == 192 && b1 == 168) return true;
-            // 169.254.0.0/16 (Link-local & cloud metadata)
-            if (b0 == 169 && b1 == 254) return true;
-            // 100.64.0.0/10 (Shared address space / Carrier-grade NAT)
-            if (b0 == 100 && (b1 >= 64 && b1 <= 127)) return true;
-            // Broadcast 255.255.255.255
-            if (b0 == 255) return true;
-        } else if (raw.length == 16) {
-            // IPv6 ::1 loopback
-            boolean allZeroExceptLast = true;
-            for (int i = 0; i < 15; i++) {
-                if (raw[i] != 0) { allZeroExceptLast = false; break; }
-            }
-            if (allZeroExceptLast && raw[15] == 1) return true;
-
-            // Unique local fc00::/7 (0xfc or 0xfd)
-            int b0 = raw[0] & 0xFF;
-            if ((b0 & 0xFE) == 0xFC) return true;
-
-            // Link-local fe80::/10
-            int b1 = raw[1] & 0xFF;
-            if (b0 == 0xFE && (b1 & 0xC0) == 0x80) return true;
-
-            // IPv4-mapped IPv6 (::ffff:x.x.x.x)
-            if (raw[0] == 0 && raw[1] == 0 && raw[2] == 0 && raw[3] == 0
-                    && raw[4] == 0 && raw[5] == 0 && raw[6] == 0 && raw[7] == 0
-                    && raw[8] == 0 && raw[9] == 0 && (raw[10] & 0xFF) == 0xFF && (raw[11] & 0xFF) == 0xFF) {
-                byte[] v4 = new byte[]{raw[12], raw[13], raw[14], raw[15]};
-                try {
-                    return isRestrictedIp(InetAddress.getByAddress(v4));
-                } catch (Exception ignored) {}
-            }
-        }
-        return false;
-    }
 
     private byte[] loadFileAudio(String pathStr) throws FileNotFoundException, IOException {
         if (pathStr.contains("..")) {

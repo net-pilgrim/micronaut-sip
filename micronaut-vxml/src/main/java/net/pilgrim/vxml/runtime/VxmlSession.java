@@ -256,61 +256,68 @@ public class VxmlSession implements VxmlInterpreter {
                 return;
             }
 
-            if (nextItem instanceof VxmlBlock block) {
-                String blockKey = getItemKey(block);
-                executedBlocks.add(blockKey);
+            switch (nextItem) {
+                case VxmlBlock block -> {
+                    String blockKey = getItemKey(block);
+                    executedBlocks.add(blockKey);
 
-                executeExecutablesAsync(block.getExecutables(), 0, control -> {
-                    if (control.isExit()) {
-                        terminate();
-                    } else if (control.isGoto()) {
-                        handleGoto(control.getGotoTarget());
-                    } else {
-                        runFia();
+                    executeExecutablesAsync(block.getExecutables(), 0, control -> {
+                        if (control.isExit()) {
+                            terminate();
+                        } else if (control.isGoto()) {
+                            handleGoto(control.getGotoTarget());
+                        } else {
+                            runFia();
+                        }
+                    });
+                    return;
+                }
+                case VxmlField field -> {
+                    activeField = field;
+                    dtmfBuffer.setLength(0);
+
+                    // Play field prompts
+                    byte[] promptAudio = renderPrompts(field.getPrompts());
+                    boolean bargeIn = isBargeInAllowed(field.getPrompts());
+                    long timeoutMs = getPromptTimeout(field.getPrompts());
+
+                    emit(VxmlTraceEvent.Type.FIELD_ENTER, Map.of(
+                            "field", field.getName() != null ? field.getName() : "",
+                            "timeoutMs", timeoutMs,
+                            "bargeIn", bargeIn));
+                    setState(State.WAITING_FOR_INPUT);
+                    startNoInputTimer(timeoutMs);
+
+                    if (promptAudio.length > 0 && media != null) {
+                        emit(VxmlTraceEvent.Type.PROMPT_PLAY, Map.of("bytes", promptAudio.length, "bargeIn", bargeIn));
+                        media.playAudio(promptAudio, bargeIn, () -> {
+                            emit(VxmlTraceEvent.Type.PROMPT_END, Map.of("bytes", promptAudio.length));
+                        });
                     }
-                });
-                return;
-            } else if (nextItem instanceof VxmlField field) {
-                activeField = field;
-                dtmfBuffer.setLength(0);
-
-                // Play field prompts
-                byte[] promptAudio = renderPrompts(field.getPrompts());
-                boolean bargeIn = isBargeInAllowed(field.getPrompts());
-                long timeoutMs = getPromptTimeout(field.getPrompts());
-
-                emit(VxmlTraceEvent.Type.FIELD_ENTER, Map.of(
-                        "field", field.getName() != null ? field.getName() : "",
-                        "timeoutMs", timeoutMs,
-                        "bargeIn", bargeIn));
-                setState(State.WAITING_FOR_INPUT);
-                startNoInputTimer(timeoutMs);
-
-                if (promptAudio.length > 0 && media != null) {
-                    emit(VxmlTraceEvent.Type.PROMPT_PLAY, Map.of("bytes", promptAudio.length, "bargeIn", bargeIn));
-                    media.playAudio(promptAudio, bargeIn, () -> {
-                        emit(VxmlTraceEvent.Type.PROMPT_END, Map.of("bytes", promptAudio.length));
-                    });
+                    return;
                 }
-                return;
-            } else if (nextItem instanceof VxmlRecord record) {
-                activeRecord = record;
-                activeField = null;
+                case VxmlRecord record -> {
+                    activeRecord = record;
+                    activeField = null;
 
-                byte[] promptAudio = renderPrompts(record.getPrompts());
-                boolean bargeIn = isBargeInAllowed(record.getPrompts());
+                    byte[] promptAudio = renderPrompts(record.getPrompts());
+                    boolean bargeIn = isBargeInAllowed(record.getPrompts());
 
-                if (promptAudio.length > 0 && media != null) {
-                    setState(State.RUNNING);
-                    emit(VxmlTraceEvent.Type.PROMPT_PLAY, Map.of("bytes", promptAudio.length, "bargeIn", bargeIn));
-                    media.playAudio(promptAudio, bargeIn, () -> {
-                        emit(VxmlTraceEvent.Type.PROMPT_END, Map.of("bytes", promptAudio.length));
+                    if (promptAudio.length > 0 && media != null) {
+                        setState(State.RUNNING);
+                        emit(VxmlTraceEvent.Type.PROMPT_PLAY, Map.of("bytes", promptAudio.length, "bargeIn", bargeIn));
+                        media.playAudio(promptAudio, bargeIn, () -> {
+                            emit(VxmlTraceEvent.Type.PROMPT_END, Map.of("bytes", promptAudio.length));
+                            startRecordPhase(record);
+                        });
+                    } else {
                         startRecordPhase(record);
-                    });
-                } else {
-                    startRecordPhase(record);
+                    }
+                    return;
                 }
-                return;
+                case VxmlVar var -> {
+                    // handled or skipped in selectNextItem / form items loop
+                }
             }
         }
     }
@@ -401,26 +408,30 @@ public class VxmlSession implements VxmlInterpreter {
 
         for (int i = 0; i < currentForm.getItems().size(); i++) {
             VxmlFormItem item = currentForm.getItems().get(i);
-            if (item instanceof VxmlVar) {
-                continue;
-            }
-            if (item instanceof VxmlBlock block) {
-                String key = getItemKey(block);
-                if (!executedBlocks.contains(key)) {
-                    if (VxmlExpressionEvaluator.evaluateCondition(block.getCond(), dialogScope, documentScope, sessionScope)) {
-                        return block;
+            switch (item) {
+                case VxmlVar var -> {
+                    continue;
+                }
+                case VxmlBlock block -> {
+                    String key = getItemKey(block);
+                    if (!executedBlocks.contains(key)) {
+                        if (VxmlExpressionEvaluator.evaluateCondition(block.getCond(), dialogScope, documentScope, sessionScope)) {
+                            return block;
+                        }
                     }
                 }
-            } else if (item instanceof VxmlField field) {
-                if (!dialogScope.containsKey(field.getName())) {
-                    if (VxmlExpressionEvaluator.evaluateCondition(field.getCond(), dialogScope, documentScope, sessionScope)) {
-                        return field;
+                case VxmlField field -> {
+                    if (!dialogScope.containsKey(field.getName())) {
+                        if (VxmlExpressionEvaluator.evaluateCondition(field.getCond(), dialogScope, documentScope, sessionScope)) {
+                            return field;
+                        }
                     }
                 }
-            } else if (item instanceof VxmlRecord record) {
-                if (!dialogScope.containsKey(record.getName())) {
-                    if (VxmlExpressionEvaluator.evaluateCondition(record.getCond(), dialogScope, documentScope, sessionScope)) {
-                        return record;
+                case VxmlRecord record -> {
+                    if (!dialogScope.containsKey(record.getName())) {
+                        if (VxmlExpressionEvaluator.evaluateCondition(record.getCond(), dialogScope, documentScope, sessionScope)) {
+                            return record;
+                        }
                     }
                 }
             }
@@ -742,62 +753,73 @@ public class VxmlSession implements VxmlInterpreter {
 
         for (int i = startIndex; i < executables.size(); i++) {
             VxmlExecutable exec = executables.get(i);
-            if (exec instanceof VxmlAssign assign) {
-                Object val = eval(assign.getExpr());
-                if (dialogScope.containsKey(assign.getName()) || !documentScope.containsKey(assign.getName())) {
-                    dialogScope.put(assign.getName(), val != null ? val : "");
-                } else {
-                    documentScope.put(assign.getName(), val != null ? val : "");
-                }
-            } else if (exec instanceof VxmlVar var) {
-                Object val = eval(var.getExpr());
-                dialogScope.put(var.getName(), val != null ? val : "");
-            } else if (exec instanceof VxmlClear clear) {
-                if (clear.getNamelist().isEmpty()) {
-                    dialogScope.clear();
-                    executedBlocks.clear();
-                } else {
-                    for (String name : clear.getNamelist()) {
-                        dialogScope.remove(name);
+            switch (exec) {
+                case VxmlAssign assign -> {
+                    Object val = eval(assign.getExpr());
+                    if (dialogScope.containsKey(assign.getName()) || !documentScope.containsKey(assign.getName())) {
+                        dialogScope.put(assign.getName(), val != null ? val : "");
+                    } else {
+                        documentScope.put(assign.getName(), val != null ? val : "");
                     }
                 }
-            } else if (exec instanceof VxmlGoto gotoNode) {
-                if (onComplete != null) {
-                    onComplete.accept(FlowControl.gotoTarget(gotoNode.getNext()));
+                case VxmlVar var -> {
+                    Object val = eval(var.getExpr());
+                    dialogScope.put(var.getName(), val != null ? val : "");
                 }
-                return;
-            } else if (exec instanceof VxmlExit || exec instanceof VxmlDisconnect) {
-                if (onComplete != null) {
-                    onComplete.accept(FlowControl.exit());
-                }
-                return;
-            } else if (exec instanceof VxmlIf ifNode) {
-                List<VxmlExecutable> branchExecs = resolveIfBranch(ifNode);
-                if (!branchExecs.isEmpty()) {
-                    int nextIndex = i + 1;
-                    executeExecutablesAsync(branchExecs, 0, branchFlow -> {
-                        if (branchFlow.isExit() || branchFlow.isGoto()) {
-                            if (onComplete != null) onComplete.accept(branchFlow);
-                        } else {
-                            executeExecutablesAsync(executables, nextIndex, onComplete);
+                case VxmlClear clear -> {
+                    if (clear.getNamelist().isEmpty()) {
+                        dialogScope.clear();
+                        executedBlocks.clear();
+                    } else {
+                        for (String name : clear.getNamelist()) {
+                            dialogScope.remove(name);
                         }
-                    });
+                    }
+                }
+                case VxmlGoto gotoNode -> {
+                    if (onComplete != null) {
+                        onComplete.accept(FlowControl.gotoTarget(gotoNode.getNext()));
+                    }
                     return;
                 }
-            } else if (exec instanceof VxmlPrompt prompt) {
-                byte[] audio = renderPrompts(List.of(prompt));
-                if (audio.length > 0 && media != null) {
-                    int nextIndex = i + 1;
-                    setState(State.PLAYING_PROMPT);
-                    emit(VxmlTraceEvent.Type.PROMPT_PLAY, Map.of("bytes", audio.length, "bargeIn", prompt.isBargeIn()));
-                    media.playAudio(audio, prompt.isBargeIn(), () -> {
-                        emit(VxmlTraceEvent.Type.PROMPT_END, Map.of("bytes", audio.length));
-                        if (state != State.TERMINATED) {
-                            setState(State.RUNNING);
-                            executeExecutablesAsync(executables, nextIndex, onComplete);
-                        }
-                    });
+                case VxmlExit _, VxmlDisconnect _ -> {
+                    if (onComplete != null) {
+                        onComplete.accept(FlowControl.exit());
+                    }
                     return;
+                }
+                case VxmlIf ifNode -> {
+                    List<VxmlExecutable> branchExecs = resolveIfBranch(ifNode);
+                    if (!branchExecs.isEmpty()) {
+                        int nextIndex = i + 1;
+                        executeExecutablesAsync(branchExecs, 0, branchFlow -> {
+                            if (branchFlow.isExit() || branchFlow.isGoto()) {
+                                if (onComplete != null) onComplete.accept(branchFlow);
+                            } else {
+                                executeExecutablesAsync(executables, nextIndex, onComplete);
+                            }
+                        });
+                        return;
+                    }
+                }
+                case VxmlPrompt prompt -> {
+                    byte[] audio = renderPrompts(List.of(prompt));
+                    if (audio.length > 0 && media != null) {
+                        int nextIndex = i + 1;
+                        setState(State.PLAYING_PROMPT);
+                        emit(VxmlTraceEvent.Type.PROMPT_PLAY, Map.of("bytes", audio.length, "bargeIn", prompt.isBargeIn()));
+                        media.playAudio(audio, prompt.isBargeIn(), () -> {
+                            emit(VxmlTraceEvent.Type.PROMPT_END, Map.of("bytes", audio.length));
+                            if (state != State.TERMINATED) {
+                                setState(State.RUNNING);
+                                executeExecutablesAsync(executables, nextIndex, onComplete);
+                            }
+                        });
+                        return;
+                    }
+                }
+                case VxmlAudio _, VxmlFilled _, VxmlNoInput _, VxmlNoMatch _, VxmlReprompt _, VxmlValue _ -> {
+                    // other executables that don't execute directly here or are handled above
                 }
             }
         }
@@ -843,44 +865,48 @@ public class VxmlSession implements VxmlInterpreter {
         LOG.info("renderPromptAsync: processing {} content items", prompt.getContents().size());
         for (VxmlPromptContent content : prompt.getContents()) {
             LOG.info("Content type: {}", content.getClass().getSimpleName());
-            if (content instanceof VxmlTextContent text) {
-                LOG.info("Text content: '{}'", text.getText());
-                textBuffer.append(text.getText());
-            } else if (content instanceof VxmlValue value) {
-                Object evaluated = eval(value.getExpr());
-                if (evaluated != null) {
-                    textBuffer.append(evaluated);
+            switch (content) {
+                case VxmlTextContent text -> {
+                    LOG.info("Text content: '{}'", text.getText());
+                    textBuffer.append(text.getText());
                 }
-            } else if (content instanceof VxmlAudio audio) {
-                LOG.info("Audio content, textBuffer has {} chars", textBuffer.length());
-                if (textBuffer.length() > 0 && ttsClient != null) {
-                    String text = textBuffer.toString();
-                    LOG.info("Synthesizing TTS for text: '{}'", text);
-                    byte[] pcm = ttsClient.synthesize(text, null, null).block(Duration.ofSeconds(10));
-                    LOG.info("TTS returned {} bytes", pcm != null ? pcm.length : 0);
-                    if (pcm != null && pcm.length > 0) {
-                        out.writeBytes(pcm);
+                case VxmlValue value -> {
+                    Object evaluated = eval(value.getExpr());
+                    if (evaluated != null) {
+                        textBuffer.append(evaluated);
                     }
-                    textBuffer.setLength(0);
                 }
-                String src = audio.getSrc();
-                if (src == null && audio.getExpr() != null) {
-                    Object evaluated = eval(audio.getExpr());
-                    if (evaluated != null) src = evaluated.toString();
-                }
-                if (src != null && !src.isBlank()) {
-                    try {
-                        // shortcut: detect video by extension, upgrade to MIME check when adding more formats
-                        if (src.endsWith(".3gp") || src.endsWith(".mp4") || src.endsWith(".webm")) {
-                            handleVideoFile(src);
-                        } else {
-                            byte[] pcm = audioLoader.loadAudio(src);
-                            if (pcm != null && pcm.length > 0) {
-                                out.writeBytes(pcm);
-                            }
+                case VxmlAudio audio -> {
+                    LOG.info("Audio content, textBuffer has {} chars", textBuffer.length());
+                    if (textBuffer.length() > 0 && ttsClient != null) {
+                        String text = textBuffer.toString();
+                        LOG.info("Synthesizing TTS for text: '{}'", text);
+                        byte[] pcm = ttsClient.synthesize(text, null, null).block(Duration.ofSeconds(10));
+                        LOG.info("TTS returned {} bytes", pcm != null ? pcm.length : 0);
+                        if (pcm != null && pcm.length > 0) {
+                            out.writeBytes(pcm);
                         }
-                    } catch (Exception e) {
-                        LOG.warn("Failed loading prompt audio '{}' for Call-ID: {}", src, callId);
+                        textBuffer.setLength(0);
+                    }
+                    String src = audio.getSrc();
+                    if (src == null && audio.getExpr() != null) {
+                        Object evaluated = eval(audio.getExpr());
+                        if (evaluated != null) src = evaluated.toString();
+                    }
+                    if (src != null && !src.isBlank()) {
+                        try {
+                            // shortcut: detect video by extension, upgrade to MIME check when adding more formats
+                            if (src.endsWith(".3gp") || src.endsWith(".mp4") || src.endsWith(".webm")) {
+                                handleVideoFile(src);
+                            } else {
+                                byte[] pcm = audioLoader.loadAudio(src);
+                                if (pcm != null && pcm.length > 0) {
+                                    out.writeBytes(pcm);
+                                }
+                            }
+                        } catch (Exception e) {
+                            LOG.warn("Failed loading prompt audio '{}' for Call-ID: {}", src, callId);
+                        }
                     }
                 }
             }

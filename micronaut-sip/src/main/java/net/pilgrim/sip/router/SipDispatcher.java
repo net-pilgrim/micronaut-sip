@@ -733,7 +733,16 @@ public class SipDispatcher implements ExecutableMethodProcessor<SipController> {
                 }
 
                 pendingTx = new PendingServerTransaction(txKey, request, originalSender);
-                pendingTransactions.put(txKey, pendingTx);
+                PendingServerTransaction raced = pendingTransactions.putIfAbsent(txKey, pendingTx);
+                if (raced != null) {
+                    if (raced.getLastProvisionalResponse() != null) {
+                        LOG.debug("Retransmitting last provisional response {} for duplicate INVITE (branch: {})",
+                                raced.getLastProvisionalResponse().getStatusCode(), txKey);
+                        originalSender.accept(raced.getLastProvisionalResponse());
+                    }
+                    sink.complete();
+                    return;
+                }
             }
             final PendingServerTransaction activeTx = pendingTx;
 

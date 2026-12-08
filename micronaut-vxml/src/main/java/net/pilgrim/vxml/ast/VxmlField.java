@@ -8,7 +8,7 @@ import java.util.Objects;
 /**
  * VoiceXML {@code <field name="..." cond="..." expr="..." type="..." slot="...">} form item.
  */
-public class VxmlField implements VxmlFormItem {
+public final class VxmlField implements VxmlFormItem {
 
     private final String name;
     private final String cond;

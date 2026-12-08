@@ -75,7 +75,7 @@ public abstract class AbstractStreamTransportStrategy implements SipTransportStr
                     protected void initChannel(SocketChannel ch) {
                         configureServerChannel(ch, context);
                         ChannelPipeline p = ch.pipeline();
-                        p.addLast("streamDecoder", new SipStreamFrameDecoder(context.parser()));
+                        p.addLast("streamDecoder", new SipStreamFrameDecoder(context.parser(), getTransport()));
                         p.addLast("streamEncoder", new SipStreamEncoder(context.encoder()));
                         p.addLast("channelTracker", new ChannelInboundHandlerAdapter() {
                             @Override

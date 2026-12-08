@@ -5,7 +5,7 @@ import java.util.Objects;
 /**
  * VoiceXML {@code <assign name="..." expr="..."/>} element.
  */
-public class VxmlAssign implements VxmlExecutable {
+public final class VxmlAssign implements VxmlExecutable {
 
     private final String name;
     private final String expr;

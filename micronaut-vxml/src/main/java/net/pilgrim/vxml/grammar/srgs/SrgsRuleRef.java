@@ -5,7 +5,7 @@ import java.util.Objects;
 /**
  * References another grammar rule (&lt;ruleref uri="#ruleId"/&gt; or $ruleName).
  */
-public class SrgsRuleRef implements SrgsNode {
+public final class SrgsRuleRef implements SrgsNode {
 
     private final String uri;
     private final String ruleId;

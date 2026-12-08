@@ -18,6 +18,7 @@ import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 
 import java.io.Closeable;
+import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -69,9 +70,19 @@ public class MrcpClient implements Closeable {
             ChannelFuture future = b.connect(host, port).sync();
             this.channel = future.channel();
             LOG.info("Connected MRCP client to {}:{}", host, port);
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new RuntimeException("Interrupted connecting to MRCP server", e);
+        } catch (Throwable t) {
+            if (group != null) {
+                group.shutdownGracefully();
+                group = null;
+            }
+            if (t instanceof InterruptedException) {
+                Thread.currentThread().interrupt();
+                throw new RuntimeException("Interrupted connecting to MRCP server", t);
+            }
+            if (t instanceof RuntimeException re) {
+                throw re;
+            }
+            throw new RuntimeException("Failed to connect to MRCP server: " + t.getMessage(), t);
         }
     }
 
@@ -139,7 +150,16 @@ public class MrcpClient implements Closeable {
         }
 
         @Override
-        public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) {
+        public void channelInactive(ChannelHandlerContext ctx) throws Exception {
+            for (Map.Entry<Long, Sinks.One<MrcpResponse>> entry : pendingResponses.entrySet()) {
+                entry.getValue().tryEmitError(new java.io.IOException("MRCP connection closed"));
+            }
+            pendingResponses.clear();
+            super.channelInactive(ctx);
+        }
+
+        @Override
+        public void exceptionCaught(ChannelHandlerContext ctx, Throwable cause) throws Exception {
             LOG.warn("MRCP client channel exception: {}", cause.getMessage());
             ctx.close();
         }

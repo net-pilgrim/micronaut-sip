@@ -8,7 +8,7 @@ import java.util.Objects;
 /**
  * VoiceXML {@code <block name="..." cond="...">} form item.
  */
-public class VxmlBlock implements VxmlFormItem {
+public final class VxmlBlock implements VxmlFormItem {
 
     private final String name;
     private final String cond;

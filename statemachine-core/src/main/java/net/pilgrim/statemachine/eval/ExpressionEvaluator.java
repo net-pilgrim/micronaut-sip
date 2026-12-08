@@ -16,21 +16,36 @@ import java.util.Objects;
  */
 public class ExpressionEvaluator {
 
+    @FunctionalInterface
+    public interface PropertyResolver {
+        Object resolve(Object target, String propName);
+    }
+
     @SafeVarargs
     public static boolean evaluateCondition(String cond, Map<String, Object>... scopes) {
+        return evaluateCondition(cond, null, scopes);
+    }
+
+    @SafeVarargs
+    public static boolean evaluateCondition(String cond, PropertyResolver customResolver, Map<String, Object>... scopes) {
         if (cond == null || cond.isBlank()) {
             return true;
         }
-        Object result = evaluate(cond, scopes);
+        Object result = evaluate(cond, customResolver, scopes);
         return isTruthy(result);
     }
 
     @SafeVarargs
     public static Object evaluate(String expr, Map<String, Object>... scopes) {
+        return evaluate(expr, null, scopes);
+    }
+
+    @SafeVarargs
+    public static Object evaluate(String expr, PropertyResolver customResolver, Map<String, Object>... scopes) {
         if (expr == null || expr.isBlank()) {
             return null;
         }
-        Parser parser = new Parser(expr.trim(), scopes);
+        Parser parser = new Parser(expr.trim(), customResolver, scopes);
         return parser.parseExpression();
     }
 
@@ -44,11 +59,13 @@ public class ExpressionEvaluator {
 
     private static class Parser {
         private final String input;
+        private final PropertyResolver customResolver;
         private final Map<String, Object>[] scopes;
         private int pos = 0;
 
-        Parser(String input, Map<String, Object>[] scopes) {
+        Parser(String input, PropertyResolver customResolver, Map<String, Object>[] scopes) {
             this.input = input;
+            this.customResolver = customResolver;
             this.scopes = scopes;
         }
 
@@ -267,14 +284,14 @@ public class ExpressionEvaluator {
                 if (hasDot) {
                     return Double.parseDouble(numStr);
                 } else {
-                    long val = Long.parseLong(numStr);
-                    if (val >= Integer.MIN_VALUE && val <= Integer.MAX_VALUE) {
-                        return (int) val;
-                    }
-                    return val;
+                    return Integer.parseInt(numStr);
                 }
             } catch (NumberFormatException e) {
-                return 0.0;
+                try {
+                    return Long.parseLong(numStr);
+                } catch (NumberFormatException e2) {
+                    return 0.0;
+                }
             }
         }
 
@@ -333,6 +350,10 @@ public class ExpressionEvaluator {
 
         private Object resolveProperty(Object obj, String propName) {
             if (obj == null) return null;
+            if (customResolver != null) {
+                Object resolved = customResolver.resolve(obj, propName);
+                if (resolved != null) return resolved;
+            }
             if (obj instanceof Event event) {
                 return event.getProperty(propName);
             }
@@ -393,14 +414,22 @@ public class ExpressionEvaluator {
             if (left instanceof Double || right instanceof Double) {
                 return toDouble(left) + toDouble(right);
             }
-            return toLong(left) + toLong(right);
+            long sum = toLong(left) + toLong(right);
+            if (sum >= Integer.MIN_VALUE && sum <= Integer.MAX_VALUE) {
+                return (int) sum;
+            }
+            return sum;
         }
 
         private Object subtract(Object left, Object right) {
             if (left instanceof Double || right instanceof Double) {
                 return toDouble(left) - toDouble(right);
             }
-            return toLong(left) - toLong(right);
+            long diff = toLong(left) - toLong(right);
+            if (diff >= Integer.MIN_VALUE && diff <= Integer.MAX_VALUE) {
+                return (int) diff;
+            }
+            return diff;
         }
 
         private boolean looseEquals(Object left, Object right) {

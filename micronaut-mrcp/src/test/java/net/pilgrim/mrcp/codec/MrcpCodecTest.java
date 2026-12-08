@@ -113,4 +113,24 @@ class MrcpCodecTest {
         assertEquals(2002, decodedReq.getRequestId());
         assertEquals("builtin:grammar/boolean", decodedReq.getBodyAsString());
     }
+
+    @Test
+    void testInvalidStartLineAndOversizedStartLine() {
+        // Zero length
+        EmbeddedChannel ch1 = new EmbeddedChannel(new MrcpNettyDecoder());
+        ch1.writeInbound(Unpooled.copiedBuffer("MRCP/2.0 0 1001 SPEAK\r\n", StandardCharsets.US_ASCII));
+        assertFalse(ch1.isActive());
+
+        // Negative length
+        EmbeddedChannel ch2 = new EmbeddedChannel(new MrcpNettyDecoder());
+        ch2.writeInbound(Unpooled.copiedBuffer("MRCP/2.0 -5 1001 SPEAK\r\n", StandardCharsets.US_ASCII));
+        assertFalse(ch2.isActive());
+
+        // Oversized start line without newline
+        EmbeddedChannel ch3 = new EmbeddedChannel(new MrcpNettyDecoder());
+        byte[] largeBytes = new byte[5000];
+        java.util.Arrays.fill(largeBytes, (byte) 'A');
+        ch3.writeInbound(Unpooled.copiedBuffer(largeBytes));
+        assertFalse(ch3.isActive());
+    }
 }

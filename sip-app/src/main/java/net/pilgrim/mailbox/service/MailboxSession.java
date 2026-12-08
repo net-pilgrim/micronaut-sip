@@ -50,7 +50,7 @@ public class MailboxSession {
     private final SipResponse originalOk;
     private final Consumer<MailboxSession> onCallFinished;
 
-    private volatile State state = State.READY;
+    private volatile MailboxState mailboxState = new MailboxState.Ready();
     private final AtomicBoolean terminated = new AtomicBoolean(false);
 
     private VxmlSession vxmlSession;
@@ -80,6 +80,10 @@ public class MailboxSession {
         this.onCallFinished = onCallFinished;
     }
 
+    void setMailboxState(MailboxState newState) {
+        this.mailboxState = newState;
+    }
+
     /**
      * Starts VoiceXML execution of the answering machine dialog in default deposit mode.
      */
@@ -100,10 +104,14 @@ public class MailboxSession {
                                    VxmlAudioLoader audioLoader,
                                    TtsClient ttsClient,
                                    String mode) {
-        if (state != State.READY) {
-            return;
-        }
-        state = State.VXML_RUNNING;
+        mailboxState.start(this, mailboxDoc, documentLoader, audioLoader, ttsClient, mode);
+    }
+
+    void startInternal(VxmlDocument mailboxDoc,
+                       VxmlDocumentLoader documentLoader,
+                       VxmlAudioLoader audioLoader,
+                       TtsClient ttsClient,
+                       String mode) {
         LOG.info("Starting VoiceXML-driven answering machine dialog for Call-ID: {}, mode: {}", callId, mode);
 
         this.vxmlSession = new VxmlSession(
@@ -141,10 +149,10 @@ public class MailboxSession {
      * Invoked when the VoiceXML Form Interpretation Algorithm completes the dialog.
      */
     private synchronized void onVxmlDialogComplete() {
-        if (state == State.TERMINATED) {
-            return;
-        }
-        state = State.COMPLETED;
+        mailboxState.onVxmlDialogComplete(this);
+    }
+
+    void onVxmlDialogCompleteInternal() {
         LOG.info("VoiceXML dialog completed for Call-ID: {}. Persisting recorded voicemail.", callId);
 
         persistRecordedMessage();
@@ -262,8 +270,11 @@ public class MailboxSession {
     }
 
     public synchronized void terminate() {
+        mailboxState.terminate(this);
+    }
+
+    void terminateInternal() {
         if (terminated.compareAndSet(false, true)) {
-            state = State.TERMINATED;
             if (vxmlSession != null) {
                 vxmlSession.terminate();
             }
@@ -287,7 +298,7 @@ public class MailboxSession {
     }
 
     public State getState() {
-        return state;
+        return mailboxState.toEnum();
     }
 
     public RtpMediaSession getMediaSession() {
@@ -327,7 +338,7 @@ public class MailboxSession {
     }
 
     public boolean isCompleted() {
-        return state == State.COMPLETED;
+        return mailboxState.toEnum() == State.COMPLETED;
     }
 
     public boolean isCancelled() {

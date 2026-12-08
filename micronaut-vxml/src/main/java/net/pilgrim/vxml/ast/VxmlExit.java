@@ -5,7 +5,7 @@ import java.util.Objects;
 /**
  * VoiceXML {@code <exit expr="..." namelist="..."/>} element.
  */
-public class VxmlExit implements VxmlExecutable {
+public final class VxmlExit implements VxmlExecutable {
 
     private final String expr;
     private final String namelist;

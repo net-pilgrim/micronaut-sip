@@ -8,7 +8,7 @@ import java.util.Objects;
 /**
  * VoiceXML {@code <clear namelist="..."/>} element.
  */
-public class VxmlClear implements VxmlExecutable {
+public final class VxmlClear implements VxmlExecutable {
 
     private final List<String> namelist;
 

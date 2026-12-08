@@ -5,6 +5,7 @@ import jakarta.inject.Singleton;
 import net.pilgrim.vxml.ast.VxmlDocument;
 import net.pilgrim.vxml.config.VxmlConfiguration;
 import net.pilgrim.vxml.parser.VxmlParser;
+import net.pilgrim.vxml.storage.NetworkAddressGuard;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -32,10 +33,34 @@ public class VxmlDocumentLoader {
     private final VxmlConfiguration config;
     private final VxmlParser parser;
 
+    private interface DocumentSource {
+        VxmlDocument load(String rawUri) throws Exception;
+    }
+
+    private final java.util.Map<String, DocumentSource> documentSources;
+
     @Inject
     public VxmlDocumentLoader(VxmlConfiguration config) {
         this.config = config != null ? config : new VxmlConfiguration();
         this.parser = new VxmlParser();
+        this.documentSources = new java.util.HashMap<>();
+        documentSources.put("inline", rawUri -> {
+            String xml = rawUri.substring("inline:".length()).trim();
+            return parser.parse(xml);
+        });
+        documentSources.put("classpath", rawUri -> {
+            String path = rawUri.substring("classpath:".length());
+            if (path.startsWith("/")) {
+                path = path.substring(1);
+            }
+            return loadFromClasspath(path);
+        });
+        documentSources.put("http", this::loadFromHttp);
+        documentSources.put("https", this::loadFromHttp);
+        documentSources.put("file", rawUri -> {
+            String filePath = rawUri.startsWith("file://") ? rawUri.substring("file://".length()) : rawUri;
+            return loadFromFile(filePath);
+        });
     }
 
     public VxmlDocumentLoader() {
@@ -49,32 +74,24 @@ public class VxmlDocumentLoader {
 
         String rawUri = uri.trim();
 
-        // 1. Inline XML
-        if (rawUri.startsWith("<") || rawUri.startsWith("inline:")) {
-            String xml = rawUri.startsWith("inline:") ? rawUri.substring("inline:".length()).trim() : rawUri;
-            return parser.parse(xml);
+        if (rawUri.startsWith("<")) {
+            return parser.parse(rawUri);
         }
 
-        // 2. Classpath resource: classpath:vxml/menu.vxml or /vxml/menu.vxml
-        if (rawUri.startsWith("classpath:") || rawUri.startsWith("/vxml/")) {
-            String path = rawUri.startsWith("classpath:") ? rawUri.substring("classpath:".length()) : rawUri;
-            if (path.startsWith("/")) {
-                path = path.substring(1);
+        int colonIdx = rawUri.indexOf(':');
+        if (colonIdx > 0 && colonIdx < 10) {
+            String scheme = rawUri.substring(0, colonIdx).toLowerCase();
+            DocumentSource source = documentSources.get(scheme);
+            if (source != null) {
+                return source.load(rawUri);
             }
-            return loadFromClasspath(path);
         }
 
-        // 3. HTTP / HTTPS endpoint
-        if (rawUri.startsWith("http://") || rawUri.startsWith("https://")) {
-            return loadFromHttp(rawUri);
+        if (rawUri.startsWith("/vxml/")) {
+            return documentSources.get("classpath").load("classpath:" + rawUri);
         }
 
-        // 4. Local file: file:///... or filesystem path
-        String filePath = rawUri;
-        if (filePath.startsWith("file://")) {
-            filePath = filePath.substring("file://".length());
-        }
-        return loadFromFile(filePath);
+        return documentSources.get("file").load(rawUri);
     }
 
     private VxmlDocument loadFromClasspath(String resourcePath) throws Exception {
@@ -98,10 +115,15 @@ public class VxmlDocumentLoader {
     }
 
     private VxmlDocument loadFromFile(String filePath) throws Exception {
-        Path path = Paths.get(filePath).normalize();
+        String docDir = config.getDocumentDirectory();
+        if (docDir == null || docDir.isBlank()) {
+            throw new SecurityException("Local VoiceXML file loading disabled");
+        }
+        Path root = Paths.get(docDir).toAbsolutePath().normalize();
+        Path raw = Paths.get(filePath);
+        Path path = (raw.isAbsolute() ? raw : root.resolve(raw)).toAbsolutePath().normalize();
 
-        // Directory traversal protection
-        if (filePath.contains("..")) {
+        if (!path.startsWith(root)) {
             throw new SecurityException("Path traversal forbidden: " + filePath);
         }
 
@@ -135,7 +157,7 @@ public class VxmlDocumentLoader {
         }
 
         if (config.isSsrfProtectionEnabled()) {
-            validateSsrf(host);
+            NetworkAddressGuard.assertPublicHost(host);
         }
 
         URL url = uri.toURL();
@@ -176,28 +198,7 @@ public class VxmlDocumentLoader {
         }
     }
 
-    private void validateSsrf(String host) throws Exception {
-        InetAddress[] addresses = InetAddress.getAllByName(host);
-        for (InetAddress addr : addresses) {
-            if (addr.isLoopbackAddress() || addr.isAnyLocalAddress() || addr.isLinkLocalAddress()
-                    || addr.isSiteLocalAddress() || addr.isMulticastAddress()) {
-                throw new SecurityException("SSRF blocked: host '" + host + "' resolves to restricted address: " + addr.getHostAddress());
-            }
-            byte[] raw = addr.getAddress();
-            if (raw.length == 4) {
-                int b0 = raw[0] & 0xFF;
-                int b1 = raw[1] & 0xFF;
-                // Cloud metadata IP 169.254.169.254 or link-local 169.254.x.x
-                if (b0 == 169 && b1 == 254) {
-                    throw new SecurityException("SSRF blocked: host '" + host + "' resolves to link-local/cloud metadata: " + addr.getHostAddress());
-                }
-                // RFC 1918
-                if (b0 == 10 || (b0 == 172 && (b1 >= 16 && b1 <= 31)) || (b0 == 192 && b1 == 168)) {
-                    throw new SecurityException("SSRF blocked: host '" + host + "' resolves to private network address: " + addr.getHostAddress());
-                }
-            }
-        }
-    }
+
 
     /**
      * Resolves a target URI relative to a base VoiceXML URI.

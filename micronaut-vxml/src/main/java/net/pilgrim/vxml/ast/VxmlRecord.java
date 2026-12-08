@@ -12,7 +12,7 @@ import java.util.Objects;
  * Captures audio input from the user/caller into a dialog-scope variable, supports prompt playback,
  * lead-in beeps, maximum time limits, and DTMF key termination.
  */
-public class VxmlRecord implements VxmlFormItem {
+public final class VxmlRecord implements VxmlFormItem {
 
     private final String name;
     private final String cond;

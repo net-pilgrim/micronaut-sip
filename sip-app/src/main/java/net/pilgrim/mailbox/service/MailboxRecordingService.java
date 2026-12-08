@@ -83,31 +83,11 @@ public class MailboxRecordingService {
         byte[] wavBytes = recording.toWavBytes();
 
         if (objectStorage != null) {
-            int retries = 3;
-            while (true) {
-                try {
-                    UploadRequest uploadRequest = UploadRequest.fromBytes(wavBytes, key, "audio/wav");
-                    synchronized (storageLock) {
-                        UploadResponse<?> response = objectStorage.upload(uploadRequest);
-                    }
-                    LOG.info("Voicemail successfully uploaded to object storage with key: {} ({} bytes)", key, wavBytes.length);
-                    return key;
-                } catch (Exception e) {
-                    if (--retries > 0) {
-                        LOG.warn("Retrying upload for key {} after error: {}", key, e.getMessage());
-                        try {
-                            Thread.sleep(30 + (long) (Math.random() * 30));
-                        } catch (InterruptedException ignored) {}
-                    } else {
-                        LOG.error("Failed uploading voicemail to object storage with key: {}", key, e);
-                        throw new RuntimeException("Object storage upload failed for key: " + key, e);
-                    }
-                }
-            }
+            uploadWithRetry(key, wavBytes, "voicemail");
         } else {
             LOG.warn("ObjectStorageOperations bean not present, simulated storage of key: {}", key);
-            return key;
         }
+        return key;
     }
 
     public String storeMessage(String callId, String caller, AudioRecording recording) {
@@ -138,31 +118,11 @@ public class MailboxRecordingService {
         byte[] wavBytes = recording.toWavBytes();
 
         if (objectStorage != null) {
-            int retries = 3;
-            while (true) {
-                try {
-                    UploadRequest uploadRequest = UploadRequest.fromBytes(wavBytes, key, "audio/wav");
-                    synchronized (storageLock) {
-                        objectStorage.upload(uploadRequest);
-                    }
-                    LOG.info("Custom greeting uploaded to object storage with key: {} ({} bytes)", key, wavBytes.length);
-                    return key;
-                } catch (Exception e) {
-                    if (--retries > 0) {
-                        LOG.warn("Retrying greeting upload for key {} after error: {}", key, e.getMessage());
-                        try {
-                            Thread.sleep(30 + (long) (Math.random() * 30));
-                        } catch (InterruptedException ignored) {}
-                    } else {
-                        LOG.error("Failed uploading greeting to object storage with key: {}", key, e);
-                        throw new RuntimeException("Object storage upload failed for key: " + key, e);
-                    }
-                }
-            }
+            uploadWithRetry(key, wavBytes, "greeting");
         } else {
             LOG.warn("ObjectStorageOperations bean not present, simulated greeting storage of key: {}", key);
-            return key;
         }
+        return key;
     }
 
     /**
@@ -333,6 +293,30 @@ public class MailboxRecordingService {
         } catch (Exception e) {
             LOG.error("Failed deleting voicemail from object storage with key: {}", key, e);
             return false;
+        }
+    }
+
+    private void uploadWithRetry(String key, byte[] wavBytes, String label) {
+        int retries = 3;
+        while (true) {
+            try {
+                UploadRequest uploadRequest = UploadRequest.fromBytes(wavBytes, key, "audio/wav");
+                synchronized (storageLock) {
+                    objectStorage.upload(uploadRequest);
+                }
+                LOG.info("{} successfully uploaded to object storage with key: {} ({} bytes)", label, key, wavBytes.length);
+                return;
+            } catch (Exception e) {
+                if (--retries > 0) {
+                    LOG.warn("Retrying upload for key {} after error: {}", key, e.getMessage());
+                    try {
+                        Thread.sleep(30 + (long) (Math.random() * 30));
+                    } catch (InterruptedException ignored) {}
+                } else {
+                    LOG.error("Failed uploading {} to object storage with key: {}", label, key, e);
+                    throw new RuntimeException("Object storage upload failed for key: " + key, e);
+                }
+            }
         }
     }
 

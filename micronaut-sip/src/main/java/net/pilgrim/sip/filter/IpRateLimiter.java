@@ -38,8 +38,11 @@ public class IpRateLimiter {
             return true;
         }
 
-        if (buckets.size() >= maxTrackedIps) {
+        if (!buckets.containsKey(ipKey) && buckets.size() >= maxTrackedIps) {
             evictIdleBuckets();
+            if (buckets.size() >= maxTrackedIps) {
+                return false;
+            }
         }
 
         TokenBucket bucket = buckets.computeIfAbsent(ipKey, k -> new TokenBucket(burstCapacity, requestsPerSecond));
