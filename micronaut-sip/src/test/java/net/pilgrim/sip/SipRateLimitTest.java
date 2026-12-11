@@ -7,6 +7,7 @@ import net.pilgrim.sip.config.SipServerConfiguration;
 import net.pilgrim.sip.filter.IpMatcher;
 import net.pilgrim.sip.filter.IpRateLimiter;
 import net.pilgrim.sip.filter.SipRateLimitFilter;
+import net.pilgrim.sip.filter.TokenBucket;
 import net.pilgrim.sip.metrics.MicrometerSipMetrics;
 import net.pilgrim.sip.model.*;
 import net.pilgrim.sip.router.SipDispatcher;
@@ -18,6 +19,8 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -176,6 +179,40 @@ public class SipRateLimitTest {
         // Hitting maxTrackedIps with a new IP when existing IPs are active (not idle) should reject new IP and keep count <= maxTrackedIps
         assertFalse(limiter.tryConsume("3.3.3.3"), "New IP should be rejected when maxTrackedIps is reached and no idle buckets can be evicted");
         assertTrue(limiter.getTrackedIpCount() <= 2, "Tracked IP count must not exceed maxTrackedIps");
+    }
+
+    @Test
+    void testIpRateLimiterEvictsIdleBucketsAndAdmitsNewIps() {
+        AtomicLong fakeClock = new AtomicLong(1_000_000_000L);
+        long idleThresholdNanos = TimeUnit.SECONDS.toNanos(60);
+        IpRateLimiter limiter = new IpRateLimiter(10.0, 5, 2, idleThresholdNanos, fakeClock::get);
+
+        assertTrue(limiter.tryConsume("1.1.1.1"));
+        assertTrue(limiter.tryConsume("2.2.2.2"));
+        assertEquals(2, limiter.getTrackedIpCount());
+
+        // Still within idle threshold (30s): buckets have refilled, but must not be evicted yet
+        fakeClock.addAndGet(TimeUnit.SECONDS.toNanos(30));
+        assertFalse(limiter.tryConsume("3.3.3.3"), "Active buckets within idle threshold must not be evicted");
+
+        // Past idle threshold (61s total): idle full buckets must be evicted and new IP admitted
+        fakeClock.addAndGet(TimeUnit.SECONDS.toNanos(31));
+        assertTrue(limiter.tryConsume("3.3.3.3"), "Idle full buckets must be evicted so new IPs are admitted");
+        assertTrue(limiter.getTrackedIpCount() <= 2);
+    }
+
+    @Test
+    void testTokenBucketIsFullDoesNotAdvanceLastActivityNanos() {
+        AtomicLong fakeClock = new AtomicLong(10_000_000_000L);
+        TokenBucket bucket = new TokenBucket(5.0, 10.0, fakeClock::get);
+        assertTrue(bucket.tryConsume());
+        long activityAfterConsume = bucket.getLastActivityNanos();
+        assertEquals(10_000_000_000L, activityAfterConsume);
+
+        fakeClock.addAndGet(TimeUnit.SECONDS.toNanos(120));
+        assertTrue(bucket.isFull(), "Bucket should refill to full after 120s");
+        assertEquals(activityAfterConsume, bucket.getLastActivityNanos(),
+                "Checking isFull() must not overwrite lastActivityNanos");
     }
 
     @SipController

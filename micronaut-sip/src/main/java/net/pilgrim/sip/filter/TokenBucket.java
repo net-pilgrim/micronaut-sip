@@ -1,5 +1,8 @@
 package net.pilgrim.sip.filter;
 
+import java.util.Objects;
+import java.util.function.LongSupplier;
+
 /**
  * Thread-safe token bucket for rate-limiting operations per client IP.
  */
@@ -7,10 +10,16 @@ public class TokenBucket {
 
     private final double capacity;
     private final double refillRatePerSecond;
+    private final LongSupplier nanoClock;
     private double tokens;
     private long lastRefillNanos;
+    private long lastActivityNanos;
 
     public TokenBucket(double capacity, double refillRatePerSecond) {
+        this(capacity, refillRatePerSecond, System::nanoTime);
+    }
+
+    public TokenBucket(double capacity, double refillRatePerSecond, LongSupplier nanoClock) {
         if (capacity <= 0) {
             throw new IllegalArgumentException("Capacity must be positive");
         }
@@ -19,8 +28,11 @@ public class TokenBucket {
         }
         this.capacity = capacity;
         this.refillRatePerSecond = refillRatePerSecond;
+        this.nanoClock = Objects.requireNonNull(nanoClock, "nanoClock");
         this.tokens = capacity;
-        this.lastRefillNanos = System.nanoTime();
+        long now = this.nanoClock.getAsLong();
+        this.lastRefillNanos = now;
+        this.lastActivityNanos = now;
     }
 
     /**
@@ -39,7 +51,8 @@ public class TokenBucket {
      * @return true if consumed, false if bucket has insufficient tokens
      */
     public synchronized boolean tryConsume(double tokensToConsume) {
-        refill();
+        long now = refill();
+        this.lastActivityNanos = now;
         if (tokens >= tokensToConsume) {
             tokens -= tokensToConsume;
             return true;
@@ -47,14 +60,15 @@ public class TokenBucket {
         return false;
     }
 
-    private void refill() {
-        long now = System.nanoTime();
+    private long refill() {
+        long now = nanoClock.getAsLong();
         long elapsedNanos = now - lastRefillNanos;
         if (elapsedNanos > 0) {
             double deltaTokens = (elapsedNanos / 1_000_000_000.0) * refillRatePerSecond;
             tokens = Math.min(capacity, tokens + deltaTokens);
             lastRefillNanos = now;
         }
+        return now;
     }
 
     public synchronized double getAvailableTokens() {
@@ -63,7 +77,7 @@ public class TokenBucket {
     }
 
     public synchronized long getLastActivityNanos() {
-        return lastRefillNanos;
+        return lastActivityNanos;
     }
 
     public synchronized boolean isFull() {
