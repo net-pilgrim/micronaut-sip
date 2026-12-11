@@ -5,6 +5,7 @@ import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import reactor.core.publisher.Mono;
 
 import java.io.IOException;
 import java.net.URI;
@@ -86,6 +87,31 @@ public class MediaProtocolRegistry {
         } catch (Exception e) {
             LOG.warn("Invalid URI for media read: {}", uriStr);
             return new byte[0];
+        }
+    }
+
+    public Mono<byte[]> readAsync(URI uri) {
+        if (uri == null) return Mono.just(new byte[0]);
+        Optional<MediaProtocolHandler> handler = findReadHandler(uri);
+        if (handler.isPresent()) {
+            return handler.get().readAsync(uri)
+                    .defaultIfEmpty(new byte[0])
+                    .onErrorResume(e -> {
+                        LOG.warn("Failed reading media asynchronously from {}: {}", uri, e.getMessage());
+                        return Mono.just(new byte[0]);
+                    });
+        }
+        LOG.warn("No MediaProtocolHandler found for URI scheme: {}", uri);
+        return Mono.just(new byte[0]);
+    }
+
+    public Mono<byte[]> readAsync(String uriStr) {
+        if (uriStr == null || uriStr.isBlank()) return Mono.just(new byte[0]);
+        try {
+            return readAsync(URI.create(uriStr.trim()));
+        } catch (Exception e) {
+            LOG.warn("Invalid URI for media read: {}", uriStr);
+            return Mono.just(new byte[0]);
         }
     }
 

@@ -1,5 +1,7 @@
 package net.pilgrim.vxml.storage;
 
+import reactor.core.publisher.Mono;
+
 import java.io.IOException;
 import java.net.URI;
 
@@ -32,6 +34,14 @@ public interface MediaProtocolHandler {
      * Reads audio bytes from the given URI.
      */
     byte[] read(URI uri) throws IOException;
+
+    /**
+     * Asynchronously reads audio bytes from the given URI without blocking reactive threads.
+     * Implementations backed by reactive clients (such as TTS or HTTP) should override this method.
+     */
+    default Mono<byte[]> readAsync(URI uri) {
+        return Mono.fromCallable(() -> read(uri));
+    }
 
     /**
      * Persists audio bytes to the given URI.

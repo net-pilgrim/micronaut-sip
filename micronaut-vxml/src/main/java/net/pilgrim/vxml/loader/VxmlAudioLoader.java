@@ -1,5 +1,7 @@
 package net.pilgrim.vxml.loader;
 
+import reactor.core.publisher.Mono;
+
 /**
  * Functional interface for loading audio prompt bytes given a URI.
  */
@@ -14,4 +16,11 @@ public interface VxmlAudioLoader {
      * @throws Exception if loading fails
      */
     byte[] loadAudio(String uri) throws Exception;
+
+    /**
+     * Asynchronously loads audio data from the given URI without blocking reactive threads.
+     */
+    default Mono<byte[]> loadAudioAsync(String uri) {
+        return Mono.fromCallable(() -> loadAudio(uri));
+    }
 }
