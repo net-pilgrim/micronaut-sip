@@ -314,13 +314,13 @@ docker run --rm -u "$(id -u):$(id -g)" \
 ```bash
 ./gradlew publishToMavenLocal
 ```
-*(Or individually: `./gradlew :micronaut-sdp:publishToMavenLocal :micronaut-rtp:publishToMavenLocal :micronaut-sip:publishToMavenLocal :micronaut-mrcp:publishToMavenLocal :micronaut-vxml:publishToMavenLocal :micronaut-msml:publishToMavenLocal`)*
+*(Or individually: `./gradlew :statemachine-core:publishToMavenLocal :micronaut-sdp:publishToMavenLocal :micronaut-rtp:publishToMavenLocal :micronaut-sip:publishToMavenLocal :micronaut-mrcp:publishToMavenLocal :micronaut-vxml:publishToMavenLocal :micronaut-msml:publishToMavenLocal`)*
 
 ### Publish Libraries to GitHub Packages
 ```bash
 ./gradlew publishAllPublicationsToGitHubPackagesRepository
 ```
-*(Or individually: `./gradlew :micronaut-sdp:publishAllPublicationsToGitHubPackagesRepository :micronaut-rtp:publishAllPublicationsToGitHubPackagesRepository :micronaut-sip:publishAllPublicationsToGitHubPackagesRepository :micronaut-mrcp:publishAllPublicationsToGitHubPackagesRepository :micronaut-vxml:publishAllPublicationsToGitHubPackagesRepository :micronaut-msml:publishAllPublicationsToGitHubPackagesRepository`)*
+*(Or individually: `./gradlew :statemachine-core:publishAllPublicationsToGitHubPackagesRepository :micronaut-sdp:publishAllPublicationsToGitHubPackagesRepository :micronaut-rtp:publishAllPublicationsToGitHubPackagesRepository :micronaut-sip:publishAllPublicationsToGitHubPackagesRepository :micronaut-mrcp:publishAllPublicationsToGitHubPackagesRepository :micronaut-vxml:publishAllPublicationsToGitHubPackagesRepository :micronaut-msml:publishAllPublicationsToGitHubPackagesRepository`)*
 
 ---
 
@@ -329,7 +329,7 @@ docker run --rm -u "$(id -u):$(id -g)" \
 The workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) automates:
 - **Build & Test**: Checks out code, configures Zulu JDK 25 with Gradle cache, and runs `./gradlew check test --info`.
 - **Artifact Archiving**: Saves test XML and HTML reports as build artifacts.
-- **Publishing**: On pushes to `main`/`master` or new releases, publishes all library modules (`net.pilgrim:micronaut-sdp`, `net.pilgrim:micronaut-rtp`, `net.pilgrim:micronaut-sip`, `net.pilgrim:micronaut-mrcp`, `net.pilgrim:micronaut-vxml`, `net.pilgrim:micronaut-msml`) to GitHub Packages.
+- **Publishing**: On pushes to `main`/`master` or new releases, publishes all library modules (`net.pilgrim:statemachine-core`, `net.pilgrim:micronaut-sdp`, `net.pilgrim:micronaut-rtp`, `net.pilgrim:micronaut-sip`, `net.pilgrim:micronaut-mrcp`, `net.pilgrim:micronaut-vxml`, `net.pilgrim:micronaut-msml`) to GitHub Packages.
 
 ---
 

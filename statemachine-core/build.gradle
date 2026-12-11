@@ -49,6 +49,10 @@ tasks.withType(Test).configureEach {
     useJUnitPlatform()
 }
 
+tasks.withType(Javadoc).configureEach {
+    options.addStringOption('Xdoclint:none', '-quiet')
+}
+
 publishing {
     publications {
         mavenJava(MavenPublication) {
@@ -59,7 +63,7 @@ publishing {
 
             pom {
                 name = "Core State Machine"
-                description = "SateMachine implementation"
+                description = "SCXML 1.0 state machine core engine and expression evaluator"
                 url = "https://github.com/net-pilgrim/micronaut-sip"
                 licenses {
                     license {

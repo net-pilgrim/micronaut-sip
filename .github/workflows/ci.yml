@@ -222,6 +222,7 @@ jobs:
           GITHUB_REPOSITORY: ${{ github.repository }}
         run: >-
           ./gradlew -PbuildNumber=${{ github.run_number }}
+          :statemachine-core:publishAllPublicationsToGitHubPackagesRepository
           :micronaut-sdp:publishAllPublicationsToGitHubPackagesRepository
           :micronaut-rtp:publishAllPublicationsToGitHubPackagesRepository
           :micronaut-sip:publishAllPublicationsToGitHubPackagesRepository
