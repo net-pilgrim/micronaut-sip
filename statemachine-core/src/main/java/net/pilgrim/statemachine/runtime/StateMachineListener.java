@@ -8,6 +8,10 @@ import net.pilgrim.statemachine.model.Transition;
  */
 public interface StateMachineListener {
 
+    default void onStateEntered(String stateId, boolean finalState) {}
+
+    default void onStateExited(String stateId) {}
+
     default void onStateChanged(String fromState, String toState, Event triggerEvent) {}
 
     default void onTransitionFired(Transition transition, Event event) {}

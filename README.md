@@ -144,13 +144,13 @@ Measured mean call latency was approximately 52 ms for both builds; about 50 ms 
     - Pluggable codec SPI (`RtpCodec`, `RtpCodecRegistry`) with G.711 support (`PCMU`/payload type `0`, `PCMA`/payload type `8`).
     - Standard blocking primitives (`RtpStreamSender`, `RtpStreamReceiver`) retained for lightweight/offline tooling.
 
-16. **VoiceXML 2.1 Dialog Engine Module (`micronaut-vxml`)**:
-    - Standalone, protocol-neutral library module implementing the W3C VoiceXML 2.1 Form Interpretation Algorithm (FIA) runtime engine.
-    - XXE-hardened XML parser and strongly-typed AST covering `<vxml>`, `<form>`, `<menu>`, `<field>`, `<block>`, `<prompt>`, `<choice>`, `<goto>`, `<if>`, `<elseif>`, `<assign>`, `<var>`, `<filled>`, `<noinput>`, `<nomatch>`, `<exit>`, `<disconnect>`, `<clear>`, and `<reprompt>`.
-    - ECMAScript loose expression evaluator with operator coercion and scoping (dialog scope, document scope).
-    - DTMF and speech grammar matcher supporting exact digits, wildcard matching, and choice shortcuts.
-    - Abstract speech integration layer (`TtsClient`, `AsrClient`) with fallback synthetic tone generation (`ToneGenerator`).
-    - Pluggable audio loader interface (`VxmlAudioLoader`) and output sink interface (`VxmlOutputSink`) enabling seamless integration with RTP media pipelines.
+16. **VoiceXML 2.0 / 2.1 / 3.0 Dialog Engine (`micronaut-vxml`) & SCXML State Machine (`statemachine-core`)**:
+    - Standalone, protocol-neutral library module implementing both the W3C VoiceXML 2.0/2.1 Form Interpretation Algorithm (FIA) and W3C [VoiceXML 3.0](https://www.w3.org/TR/voicexml30/) modular Data-Flow-Presentation (DFP) architecture (`LEGACY`, `BASIC`, and `MAXIMAL` profiles).
+    - **VoiceXML 2.0 & 2.1**: XXE-hardened XML parser and strongly-typed AST covering `<vxml>`, `<form>`, `<menu>`, `<field>`, `<block>`, `<record>`, `<prompt>`, `<audio>`, `<choice>`, `<option>`, `<goto>` (`next`/`expr`/`nextitem`/`expritem`), `<if>`/`<elseif>`/`<else>`, `<assign>`, `<var>`, `<property>` (including `recordutterance` + `application.lastresult$`), `<data>` (SSRF-hardened XML DOM fetching), `<foreach>` (in prompts and executable blocks), `<mark>` (`markname`/`marktime` barge-in tracking), dynamic `srcexpr` on `<grammar>`/`<script>`/`<subdialog>`, `<subdialog>`/`<param>`/`<return>`, `<transfer>` (`blind`, `bridge`, `consultation` via `VxmlTransferHandler`), `<disconnect namelist="...">`, `<exit>`, `<clear>`, `<reprompt>`, and hierarchical `<catch>`/`<throw>` event handling.
+    - **VoiceXML 3.0 ([TR/voicexml30](https://www.w3.org/TR/voicexml30/))**: `<voicexml version="3.0">` & `<dialog>`, External Grammar Module (`<externalgrammar>` & grammar `weight`), Builtin SSML Module (`<speak>`, `<break>`, `<say-as>`, `<sub>`, `<emphasis>`, `<prosody>`), Media Module (`<media>` with `clipBegin`/`clipEnd`, `repeatCount`, `speed`, `soundLevel` dB gain, `cond`, fallback content, video dispatch, and VCR controls on `VxmlMedia`), Parseq Module (`<par>` 16-bit PCM mixing + concurrent video and `<seq>`), Speaker Identification & Verification (`<speaker>` + `SpeakerVerificationClient`), and DFP State Flow (`<state>`, `<final>`, `<onentry>`, `<onexit>`, `<transition>`, `<send>`, `<cancel>`, `<raise>`).
+    - **SCXML 1.0 Core Engine (`statemachine-core`)**: Event-driven state machine powering VoiceXML 3.0 DFP flows and standalone workflows with `<scxml>`, `<datamodel>`/`<data>`, `<state>`/`<final>`, `<onentry>`/`<onexit>`, `<assign location>`, `<raise>`, `<log>`, eventless transitions, delayed virtual-thread `<send>`/`<cancel>`, FIFO event queue, and enhanced ECMAScript expression evaluator (arrays, indexing, methods, W3C DOM traversal).
+    - DTMF and speech grammar matcher supporting W3C SRGS XML/ABNF grammars, built-in types (`digits`, `boolean`), weights, and choice shortcuts.
+    - Abstract speech & biometric layer (`TtsClient`, `AsrClient`, `SpeakerVerificationClient`) with fallback synthetic tone generation (`ToneGenerator`), pluggable audio/protocol loader (`VxmlAudioLoader`), and decoupled `VxmlMedia` interface.
 
 17. **Behavior-Driven Development (BDD/TDD) Validation Module (`micronaut-sip-bdd`)**:
     - Gherkin-based executable specifications running on Cucumber-JVM (`.feature` files).
@@ -262,6 +262,22 @@ sip.server.max-sessions=10000
 ---
 
 ## Gradle Commands
+
+### Build in Dev Container / Containerized JDK 25 Environment
+This repository includes a ready-to-use Dev Container manifest at [`.devcontainer/devcontainer.json`](.devcontainer/devcontainer.json) based on `docker.io/library/gradle:jdk25` (OpenJDK 25 + Gradle 9 + persistent Gradle cache volume + SIP/HTTP port forwarding).
+
+You can also run builds directly with `podman` or `docker` without installing JDK 25 locally:
+```bash
+# Podman (SELinux-safe, keeps host UID ownership)
+podman run --rm --userns=keep-id --user 1000:1000 --security-opt label=disable \
+  -v "$PWD:/workspace" -v micronaut-sip-gradle-cache:/home/gradle/.gradle -w /workspace \
+  docker.io/library/gradle:jdk25 ./gradlew check test --no-daemon
+
+# Docker
+docker run --rm -u "$(id -u):$(id -g)" \
+  -v "$PWD:/workspace" -v micronaut-sip-gradle-cache:/home/gradle/.gradle -w /workspace \
+  docker.io/library/gradle:jdk25 ./gradlew check test --no-daemon
+```
 
 ### Build & Run All Tests
 ```bash

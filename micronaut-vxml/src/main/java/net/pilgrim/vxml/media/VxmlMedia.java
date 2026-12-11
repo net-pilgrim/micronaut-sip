@@ -104,6 +104,42 @@ public interface VxmlMedia {
     }
 
     /**
+     * VoiceXML 3.0 Media Control: pauses currently playing audio/media stream.
+     */
+    default void pauseAudio() {
+    }
+
+    /**
+     * VoiceXML 3.0 Media Control: resumes paused audio/media stream.
+     */
+    default void resumeAudio() {
+    }
+
+    /**
+     * VoiceXML 3.0 Media Control: seeks playback position by offset in milliseconds.
+     *
+     * @param offsetMs positive or negative seek offset in milliseconds
+     */
+    default void seekAudio(long offsetMs) {
+    }
+
+    /**
+     * VoiceXML 3.0 Media Control: adjusts playback speed multiplier (1.0 = normal).
+     *
+     * @param speed playback speed multiplier
+     */
+    default void setPlaybackSpeed(double speed) {
+    }
+
+    /**
+     * VoiceXML 3.0 Media Control: adjusts playback volume gain in decibels (0.0 dB = unity).
+     *
+     * @param gainDb gain in decibels
+     */
+    default void setVolume(double gainDb) {
+    }
+
+    /**
      * A no-op media implementation that immediately fires completion callbacks.
      */
     VxmlMedia NOOP = new VxmlMedia() {

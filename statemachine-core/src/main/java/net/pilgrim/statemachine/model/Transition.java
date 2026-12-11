@@ -43,35 +43,45 @@ public record Transition(
             }
         }
 
-        // 2. Event match
-        if (event != null && !event.isBlank() && !event.equals("*")) {
-            String evName = ev != null ? ev.getName() : "";
-            boolean matched = false;
-            String[] eventTokens = event.trim().split("\\s+");
-            for (String pat : eventTokens) {
-                if (pat.equals(evName)) {
-                    matched = true;
-                    break;
-                }
-                if (pat.endsWith(".*")) {
-                    String prefix = pat.substring(0, pat.length() - 2);
-                    if (evName.equals(prefix) || evName.startsWith(prefix + ".")) {
+        // 2. Event match (eventless transitions match only when ev == null; '*' matches any event)
+        boolean isEventless = event == null || event.isBlank();
+        if (ev == null) {
+            if (!isEventless) {
+                return false;
+            }
+        } else {
+            if (isEventless) {
+                return false;
+            }
+            if (!event.equals("*")) {
+                String evName = ev.getName() != null ? ev.getName() : "";
+                boolean matched = false;
+                String[] eventTokens = event.trim().split("\\s+");
+                for (String pat : eventTokens) {
+                    if ("*".equals(pat) || pat.equals(evName)) {
                         matched = true;
                         break;
                     }
-                } else if (evName.startsWith(pat + ".")) {
-                    matched = true;
-                    break;
+                    if (pat.endsWith(".*")) {
+                        String prefix = pat.substring(0, pat.length() - 2);
+                        if (evName.equals(prefix) || evName.startsWith(prefix + ".")) {
+                            matched = true;
+                            break;
+                        }
+                    } else if (evName.startsWith(pat + ".")) {
+                        matched = true;
+                        break;
+                    }
                 }
-            }
-            if (!matched) {
-                return false;
+                if (!matched) {
+                    return false;
+                }
             }
         }
 
         // 3. Condition match
         if (cond != null && !cond.isBlank()) {
-            Map<String, Object> eventScope = ev != null ? Map.of("event$", ev) : Collections.emptyMap();
+            Map<String, Object> eventScope = ev != null ? Map.of("event$", ev, "_event", ev) : Collections.emptyMap();
             return ExpressionEvaluator.evaluateCondition(cond, variables, eventScope);
         }
 

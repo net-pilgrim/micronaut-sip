@@ -133,4 +133,39 @@ class ExpressionEvaluatorTest {
         assertNull(ExpressionEvaluator.evaluate("nonexistent", scope1));
         assertNull(ExpressionEvaluator.evaluate("mapData.missing", scope1, scope2));
     }
+
+    @Test
+    void testArraysIndexingMethodsAndDomTraversal() throws Exception {
+        Map<String, Object> scope = new HashMap<>();
+
+        // Array literals & new Array(...)
+        Object arr = ExpressionEvaluator.evaluate("['alpha', 'beta', 'gamma']", scope);
+        assertInstanceOf(java.util.List.class, arr);
+        scope.put("items", arr);
+
+        assertEquals(3, ExpressionEvaluator.evaluate("items.length", scope));
+        assertEquals("beta", ExpressionEvaluator.evaluate("items[1]", scope));
+        assertEquals("alpha-beta-gamma", ExpressionEvaluator.evaluate("items.join('-')", scope));
+        assertEquals(true, ExpressionEvaluator.evaluate("items.includes('gamma')", scope));
+
+        Object arr2 = ExpressionEvaluator.evaluate("new Array(10, 20, 30)", scope);
+        scope.put("nums", arr2);
+        assertEquals(20, ExpressionEvaluator.evaluate("nums[1]", scope));
+        assertEquals(3, ExpressionEvaluator.evaluate("nums.length", scope));
+
+        // String methods
+        assertEquals("HELLO", ExpressionEvaluator.evaluate("'  hello  '.trim().toUpperCase()", scope));
+        assertEquals("ell", ExpressionEvaluator.evaluate("'hello'.substring(1, 4)", scope));
+
+        // W3C DOM traversal
+        var docBuilder = javax.xml.parsers.DocumentBuilderFactory.newInstance().newDocumentBuilder();
+        var doc = docBuilder.parse(new org.xml.sax.InputSource(new java.io.StringReader(
+                "<catalog><item code='A1'>Widget</item><item code='B2'>Gadget</item></catalog>")));
+        scope.put("catalog", doc);
+
+        assertEquals("catalog", ExpressionEvaluator.evaluate("catalog.documentElement.tagName", scope));
+        assertEquals(2, ExpressionEvaluator.evaluate("catalog.documentElement.getElementsByTagName('item').length", scope));
+        assertEquals("Gadget", ExpressionEvaluator.evaluate("catalog.documentElement.getElementsByTagName('item')[1].textContent", scope));
+        assertEquals("A1", ExpressionEvaluator.evaluate("catalog.documentElement.getElementsByTagName('item').item(0).getAttribute('code')", scope));
+    }
 }

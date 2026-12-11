@@ -1,6 +1,7 @@
 package net.pilgrim.statemachine.parser;
 
 import net.pilgrim.statemachine.action.*;
+import net.pilgrim.statemachine.model.StateDefinition;
 import net.pilgrim.statemachine.model.StateMachineDefinition;
 import net.pilgrim.statemachine.model.Transition;
 import org.w3c.dom.Document;
@@ -84,13 +85,15 @@ public class StateMachineParser {
     }
 
     public StateMachineDefinition parseDefinition(Element root) {
-        String id = getAttr(root, "id", "statemachine");
-        String initialState = getAttr(root, "initial", getAttr(root, "initialstate", "init"));
+        String id = getAttr(root, "id", getAttr(root, "name", "statemachine"));
+        String explicitInitial = getAttr(root, "initial", getAttr(root, "initialstate", null));
         String stateVariable = getAttr(root, "statevariable", "current_state");
 
         List<VarAction> variables = new ArrayList<>();
         List<Action> initActions = new ArrayList<>();
         List<Transition> transitions = new ArrayList<>();
+        Map<String, StateDefinition> states = new LinkedHashMap<>();
+        String firstStateId = null;
 
         NodeList children = root.getChildNodes();
         for (int i = 0; i < children.getLength(); i++) {
@@ -101,6 +104,7 @@ public class StateMachineParser {
 
             switch (tag) {
                 case "var" -> variables.add(parseVar(el));
+                case "datamodel" -> variables.addAll(parseDataModel(el));
                 case "script" -> initActions.add(parseScript(el));
                 case "transition" -> transitions.add(parseTransition(el));
                 case "eventprocessor" -> {
@@ -108,14 +112,61 @@ public class StateMachineParser {
                     stateVariable = epStateVar;
                     transitions.addAll(parseTransitionsFromProcessor(el));
                 }
-                case "state" -> {
-                    String stateId = getAttr(el, "id", null);
-                    transitions.addAll(parseTransitionsFromState(el, stateId));
+                case "state", "final" -> {
+                    boolean isFinal = "final".equals(tag);
+                    String stateId = getAttr(el, "id", "state_" + states.size());
+                    if (firstStateId == null) {
+                        firstStateId = stateId;
+                    }
+                    states.put(stateId, parseStateDefinition(el, stateId, isFinal, transitions));
                 }
             }
         }
 
-        return new StateMachineDefinition(id, initialState, stateVariable, variables, initActions, transitions);
+        String initialState = explicitInitial != null && !explicitInitial.isBlank()
+                ? explicitInitial
+                : (firstStateId != null ? firstStateId : "init");
+
+        return new StateMachineDefinition(id, initialState, stateVariable, variables, initActions, transitions, states);
+    }
+
+    private List<VarAction> parseDataModel(Element dmEl) {
+        List<VarAction> vars = new ArrayList<>();
+        NodeList children = dmEl.getChildNodes();
+        for (int i = 0; i < children.getLength(); i++) {
+            Node node = children.item(i);
+            if (node.getNodeType() != Node.ELEMENT_NODE) continue;
+            Element childEl = (Element) node;
+            if ("data".equalsIgnoreCase(getLocalName(childEl))) {
+                String dataId = getAttr(childEl, "id", null);
+                if (dataId != null && !dataId.isBlank()) {
+                    vars.add(new VarAction(dataId, getAttr(childEl, "expr", null)));
+                }
+            }
+        }
+        return vars;
+    }
+
+    private StateDefinition parseStateDefinition(Element stateEl, String stateId, boolean finalState, List<Transition> transitions) {
+        List<Action> onEntry = new ArrayList<>();
+        List<Action> onExit = new ArrayList<>();
+        NodeList children = stateEl.getChildNodes();
+        for (int i = 0; i < children.getLength(); i++) {
+            Node node = children.item(i);
+            if (node.getNodeType() != Node.ELEMENT_NODE) continue;
+            Element childEl = (Element) node;
+            String tag = getLocalName(childEl).toLowerCase();
+            switch (tag) {
+                case "onentry" -> onEntry.addAll(parseActions(childEl));
+                case "onexit" -> onExit.addAll(parseActions(childEl));
+                case "transition" -> {
+                    Transition t = parseTransition(childEl);
+                    String effectiveState = t.state() != null && !t.state().isBlank() ? t.state() : stateId;
+                    transitions.add(new Transition(t.event(), effectiveState, t.target(), t.cond(), t.actions()));
+                }
+            }
+        }
+        return new StateDefinition(stateId, finalState, onEntry, onExit);
     }
 
     private List<Transition> parseTransitionsFromProcessor(Element el) {
@@ -184,6 +235,8 @@ public class StateMachineParser {
             case "assign" -> parseAssign(el);
             case "script" -> parseScript(el);
             case "send" -> parseSend(el);
+            case "raise" -> new RaiseAction(getAttr(el, "event", null));
+            case "log" -> new LogAction(getAttr(el, "label", null), getAttr(el, "expr", null));
             case "cancel" -> parseCancel(el);
             case "exit" -> parseExit(el);
             case "if" -> parseIf(el);
@@ -200,9 +253,9 @@ public class StateMachineParser {
     }
 
     private AssignAction parseAssign(Element el) {
-        String name = getAttr(el, "name", null);
+        String name = getAttr(el, "name", getAttr(el, "location", null));
         if (name == null || name.isBlank()) {
-            throw new StateMachineParseException("<assign> element must have a 'name' attribute");
+            throw new StateMachineParseException("<assign> element must have a 'name' or 'location' attribute");
         }
         return new AssignAction(name, getAttr(el, "expr", null));
     }
@@ -216,8 +269,8 @@ public class StateMachineParser {
         return new SendAction(
                 getAttr(el, "event", null),
                 getAttr(el, "target", null),
-                getAttr(el, "targettype", null),
-                getAttr(el, "sendid", null),
+                getAttr(el, "targettype", getAttr(el, "type", null)),
+                getAttr(el, "sendid", getAttr(el, "id", null)),
                 getAttr(el, "delay", null),
                 getAttr(el, "namelist", null)
         );

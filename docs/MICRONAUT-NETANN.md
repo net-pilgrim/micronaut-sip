@@ -548,40 +548,47 @@ See [Performance & Benchmarking (`PERFORMANCE.md`)](PERFORMANCE.md#1-hour-sustai
 
 ---
 
-## 8. VoiceXML 2.1 Dialog Service (`dialog` / `vxml`) & Runtime Architecture
+## 8. VoiceXML 2.0 / 2.1 / 3.0 Dialog Service (`dialog` / `vxml`) & Runtime Architecture
 
-In addition to RFC 4240 announcement streaming, NetAnn implements the **Dialog Service** per [RFC 4240 §4](https://datatracker.ietf.org/doc/html/rfc4240#section-4), [RFC 5552](https://datatracker.ietf.org/doc/html/rfc5552), and the [W3C VoiceXML 2.1 Specification](https://www.w3.org/TR/voicexml21/).
+In addition to RFC 4240 announcement streaming, NetAnn implements the **Dialog Service** per [RFC 4240 §4](https://datatracker.ietf.org/doc/html/rfc4240#section-4), [RFC 5552](https://datatracker.ietf.org/doc/html/rfc5552), the [W3C VoiceXML 2.1 Specification](https://www.w3.org/TR/voicexml21/), and the [W3C VoiceXML 3.0 Working Draft](https://www.w3.org/TR/voicexml30/).
 
 ### Architecture & Gating
 
-- **Modular Design**: The VoiceXML 2.1 parser, AST, Form Interpretation Algorithm (FIA) runtime, expression evaluator, grammar matcher, audio loader, and speech contracts are extracted into the standalone library module [`:micronaut-vxml`](../micronaut-vxml).
-- **Decoupled Media Layer**: The interpreter is completely decoupled from transport protocols via [`VxmlMedia`](../micronaut-vxml/src/main/java/net/pilgrim/vxml/media/VxmlMedia.java) and [`VxmlInterpreter`](../micronaut-vxml/src/main/java/net/pilgrim/vxml/runtime/VxmlInterpreter.java). Audio streaming primitives are provided by [`RtpAudioPlayer`](../micronaut-rtp/src/main/java/net/pilgrim/sip/rtp/media/RtpAudioPlayer.java) in `:micronaut-rtp`, and adapted via [`RtpVxmlMedia`](../sip-app/src/main/java/net/pilgrim/netann/vxml/media/RtpVxmlMedia.java) and [`VxmlMediaFactory`](../sip-app/src/main/java/net/pilgrim/netann/vxml/media/VxmlMediaFactory.java) to inject media into the interpreter.
+- **Modular Design**: The VoiceXML 2.0/2.1/3.0 parser, AST, Form Interpretation Algorithm (FIA) runtime, expression evaluator, grammar matcher, audio processor, audio loader, and speech/biometric contracts live in [`:micronaut-vxml`](../micronaut-vxml). VoiceXML 3.0 Data-Flow-Presentation (DFP) state charts compile to and execute on [`:statemachine-core`](../statemachine-core) (`StateMachineSession`).
+- **Decoupled Media Layer**: The interpreter is completely decoupled from transport protocols via [`VxmlMedia`](../micronaut-vxml/src/main/java/net/pilgrim/vxml/media/VxmlMedia.java) (including VoiceXML 3.0 VCR playback controls) and [`VxmlInterpreter`](../micronaut-vxml/src/main/java/net/pilgrim/vxml/runtime/VxmlInterpreter.java). Audio streaming primitives are provided by [`RtpAudioPlayer`](../micronaut-rtp/src/main/java/net/pilgrim/sip/rtp/media/RtpAudioPlayer.java) in `:micronaut-rtp`, and adapted via [`RtpVxmlMedia`](../sip-app/src/main/java/net/pilgrim/netann/vxml/media/RtpVxmlMedia.java) and [`VxmlMediaFactory`](../sip-app/src/main/java/net/pilgrim/netann/vxml/media/VxmlMediaFactory.java) to inject media into the interpreter.
 - **Isolated Controller**: [`VxmlController`](../sip-app/src/main/java/net/pilgrim/netann/controller/VxmlController.java) in `:sip-app` handles all VoiceXML dialog traffic (`sip:dialog@...` and `sip:vxml@...`).
 - **Feature Gating**: Controlled by configuration property `netann.vxml.enabled` (default `true`). When set to `false`, the controller bean is not registered and incoming `sip:dialog@...` requests cleanly fall through to [`VxmlDisabledController`](../sip-app/src/main/java/net/pilgrim/netann/controller/VxmlDisabledController.java) returning `488 Not Acceptable Here` per RFC 4240 §2.
 - **RFC 4240 Stability**: Announcement behavior (`sip:annc@...`) in [`AnnouncementController`](../sip-app/src/main/java/net/pilgrim/netann/controller/AnnouncementController.java) remains completely untouched and isolated.
-- **Abstract Speech Layer**: Abstract [`TtsClient`](../micronaut-vxml/src/main/java/net/pilgrim/vxml/speech/TtsClient.java) and [`AsrClient`](../micronaut-vxml/src/main/java/net/pilgrim/vxml/speech/AsrClient.java) decouple the interpreter from specific speech backends, enabling MRCP / Whisper / external provider swaps.
+- **Abstract Speech & Biometrics Layer**: Abstract [`TtsClient`](../micronaut-vxml/src/main/java/net/pilgrim/vxml/speech/TtsClient.java), [`AsrClient`](../micronaut-vxml/src/main/java/net/pilgrim/vxml/speech/AsrClient.java), and [`SpeakerVerificationClient`](../micronaut-vxml/src/main/java/net/pilgrim/vxml/speech/SpeakerVerificationClient.java) decouple the interpreter from specific speech/biometric backends.
 
-### Supported VoiceXML 2.1 Subset
+### Supported VoiceXML 2.0, 2.1 & 3.0 Elements
 
-| Tag / Element | Attributes & Modifiers | Description |
-| :--- | :--- | :--- |
-| `<vxml>` | `version="2.1"` | Root document element; supports document-level `<var>` declarations. |
-| `<form>` | `id="..."` | Dialog container executed via the Form Interpretation Algorithm (FIA). |
-| `<menu>` | `id="..."` | Shorthand dialog desugared into a `<form>` containing choices and prompts. |
-| `<block>` | `name="..."`, `cond="..."` | Container for executable statements (`<prompt>`, `<assign>`, `<if>`, `<goto>`, `<exit>`). |
-| `<field>` | `name="..."`, `cond="..."`, `type="..."` | Interactive input collector supporting DTMF grammars, choices, `<filled>`, `<noinput>`, and `<nomatch>`. |
-| `<prompt>` | `bargein="true\|false"`, `timeout="..."`, `cond="..."` | Prompt queue; supports audio playback with instantaneous barge-in cutoff upon DTMF arrival. |
-| `<choice>` | `dtmf="..."`, `next="..."` | DTMF-triggered form/document transition. |
-| `<goto>` | `next="#form"`, `next="doc.vxml"`, `nextitem="..."` | Inter-form, intra-document, and external document transitions. |
-| `<if>` / `<elseif>` / `<else>` | `cond="..."` | Multi-branch conditional logic evaluated using ECMAScript loose equality. |
-| `<assign>` | `name="..."`, `expr="..."` | Updates variable values across dialog and document scopes. |
-| `<var>` | `name="..."`, `expr="..."` | Declares and initializes variables in dialog or document scopes. |
-| `<filled>` | `mode="all\|any"`, `namelist="..."` | Post-input action block executed when field grammars are matched. |
-| `<noinput>` | `count="..."` | Timeout handler executed when caller provides no input within the prompt deadline. |
-| `<nomatch>` | `count="..."` | Handler executed when caller DTMF input does not match active grammars. |
-| `<exit>` / `<disconnect>` | — | Terminates the dialog session and triggers an in-dialog `BYE` teardown. |
-| `<clear>` | `namelist="..."` | Clears field variables to allow re-prompting and re-entry. |
-| `<reprompt>` | — | Replays prompts for the currently active field. |
+| Tag / Element | Standard | Attributes & Modifiers | Description |
+| :--- | :---: | :--- | :--- |
+| `<vxml>` / `<voicexml>` | 2.0 / 2.1 / 3.0 | `version="2.0\|2.1\|3.0"`, `xmlns`, `profile="legacy\|basic\|maximal"`, `initial` | Root document element; supports document-level `<var>`, `<property>`, `<data>`, `<script>`, `<catch>`, `<form>`/`<dialog>`, and `<state>`. |
+| `<form>` / `<dialog>` | 2.0 / 3.0 | `id="..."` | Dialog container executed via the Form Interpretation Algorithm (FIA). |
+| `<menu>` | 2.0 | `id="..."` | Shorthand dialog desugared into a `<form>` containing choices and prompts. |
+| `<block>` | 2.0 | `name="..."`, `cond="..."` | Container for executable statements. |
+| `<field>` | 2.0 / 2.1 | `name="..."`, `cond="..."`, `type="..."` | Interactive DTMF/speech collector with `<grammar>`, `<choice>`, `<option>`, `<property>`, `<filled>`, `<noinput>`, `<nomatch>`, and `<catch>`. |
+| `<record>` | 2.0 / 2.1 | `name`, `beep`, `maxtime`, `finalsilence`, `dtmfterm`, `type` | Captures user audio into dialog variables with `$.termchar`, `$.duration`, and `$.size` shadow vars. |
+| `<prompt>` | 2.0 / 2.1 / 3.0 | `bargein="true\|false"`, `timeout="..."`, `cond="..."` | Prompt queue supporting text, `<value>`, `<audio>`, `<mark>`, `<foreach>`, `<media>`, `<par>`, `<seq>`, and SSML. |
+| `<data>` | 2.1 / 3.0 | `name`, `src`, `srcexpr`, `method`, `namelist` | Fetches XML via SSRF-hardened loader without transitioning; binds W3C DOM `Document` into scope. |
+| `<foreach>` | 2.1 / 3.0 | `array="..."`, `item="..."` | Iterates over ECMAScript arrays or DOM `NodeList` inside `<prompt>` or executable blocks. |
+| `<mark>` | 2.1 | `name="..."`, `nameexpr="..."` | Prompt bookmark updating `application.lastresult$.markname` and `.marktime` on barge-in or completion. |
+| `<script>` | 2.1 | `src`, `srcexpr`, inline body | Executes inline or dynamically fetched ECMAScript statements. |
+| `<grammar>` / `<externalgrammar>` | 2.0 / 2.1 / 3.0 | `mode`, `type`, `src`, `srcexpr`, `weight` | Inline SRGS XML/ABNF or dynamic external grammars ordered by VoiceXML 3.0 weight. |
+| `<subdialog>` / `<param>` / `<return>` | 2.0 / 2.1 | `name`, `src`, `srcexpr`, `namelist`, `event` | Invokes nested interactive dialogs with dynamic `srcexpr`, parameter passing, and return values/events. |
+| `<transfer>` | 2.1 | `name`, `dest`, `destexpr`, `type="blind\|bridge\|consultation"`, `aai`, `aaiexpr` | Telephony call transfers delegated to pluggable `VxmlTransferHandler`. |
+| `<property>` | 2.0 / 2.1 | `name="recordutterance\|timeout\|..."`, `value="..."` | Cascading configuration (field → form → document); `recordutterance="true"` captures utterance PCM into `application.lastresult$`. |
+| `<catch>` / `<throw>` | 2.0 / 2.1 | `event`, `eventexpr`, `count`, `cond`, `message` | Hierarchical W3C event dispatch with `_event`, `_message`, and `count` matching. |
+| `<media>` | 3.0 (§6.6) | `src`, `srcexpr`, `type`, `cond`, `clipBegin`, `clipEnd`, `repeatCount`, `speed`, `soundLevel` | Generalized audio/video element with PCM clipping, gain, speed, repetition, and fallback child rendering. |
+| `<par>` / `<seq>` | 3.0 (§6.7) | `cond="..."` | Parallel (16-bit saturated PCM audio mixing + concurrent video) and sequential media presentation. |
+| `<speak>` / `<break>` / `<say-as>` / `<sub>` | 3.0 (§6.5) | `time`, `strength`, `interpret-as`, `alias` | Builtin SSML rendering with PCM silence generation and digit/character pronunciation formatting. |
+| `<speaker>` | 3.0 (SIV) | `name`, `mode="verify\|identify\|enroll"`, `claimant`, `claimantexpr`, `threshold`, `maxtime` | Speaker Identification & Verification integrated with `SpeakerVerificationClient`. |
+| `<state>` / `<final>` / `<transition>` / `<send>` / `<cancel>` / `<raise>` | 3.0 (DFP / SCXML) | `id`, `event`, `cond`, `target`, `delay`, `sendid` | SCXML-aligned DFP state charts executed directly on `:statemachine-core` `StateMachineSession`. |
+| `<goto>` | 2.0 / 2.1 | `next`, `expr`, `nextitem`, `expritem` | Inter-form, intra-document, dynamic expression, and external document transitions. |
+| `<if>` / `<elseif>` / `<else>` / `<assign>` / `<var>` / `<clear>` / `<reprompt>` | 2.0 | `cond`, `name`, `expr`, `namelist` | Control flow, scoped variables, and FIA form-item reset/reprompt. |
+| `<exit>` / `<disconnect>` | 2.0 / 2.1 | `expr`, `namelist` | Terminates the dialog session, exports `namelist` variables, and raises `connection.disconnect.hangup`. |
 
 ### VoiceXML Dialog Call Flow
 

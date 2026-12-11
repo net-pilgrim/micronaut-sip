@@ -1,6 +1,6 @@
 # TODO (prioritized: low-hanging fruits first)
 
-This backlog is based on current implementation gaps visible in `micronaut-sip`, `micronaut-rtp`, and `sip-app`.
+This backlog tracks remaining implementation gaps across `micronaut-sip`, `micronaut-rtp`, `micronaut-vxml`, `micronaut-mrcp`, and `sip-app`.
 
 ## 1) Low-hanging fruits (high value, small scope)
 
@@ -70,7 +70,7 @@ This backlog is based on current implementation gaps visible in `micronaut-sip`,
    - **Where:** new `:micronaut-vxml` library module (AST, XML parser, ECMAScript loose evaluator, grammar matcher, document loader, audio loader, FIA runtime session, abstract speech interfaces, decoupled `VxmlMedia` interface) consumed by `micronaut-netann` (`VxmlController` + `RtpVxmlMedia`).
    - **Done when:** Supports core subset (`form/field/prompt/choice/goto/if`, basic grammars), extracted as `:micronaut-vxml`, and executes dialogs with media injected via `:micronaut-rtp` in `micronaut-netann`.
 
-13. **Add MRCP adapter layer for ASR/TTS backends (Whisper for ASR, separate TTS engine)**
+13. **[PARTIAL] Complete MRCP adapter layer for external ASR/TTS backends**
    - **Why:** Preserve interpreter neutrality while enabling model/provider swaps.
-   - **Where:** `:micronaut-vxml` service interfaces (`AsrClient`, `TtsClient`) + new MRCP implementation module.
-   - **Done when:** Interpreter calls abstract ASR/TTS services; MRCP implementation can target Whisper-compatible ASR and an explicit TTS backend.
+   - **Implemented:** `:micronaut-vxml` defines `AsrClient`/`TtsClient`; `:micronaut-mrcp` provides VoiceXML adapters and tests. ASR can use an MRCP connection or the in-process Mistral client; TTS currently uses the Mistral audio client.
+   - **Remaining:** Integrate and test the intended external Whisper-compatible ASR and separate TTS backend through the MRCP adapter layer.

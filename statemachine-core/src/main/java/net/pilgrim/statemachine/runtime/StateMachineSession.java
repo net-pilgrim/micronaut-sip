@@ -4,6 +4,7 @@ import net.pilgrim.statemachine.action.Action;
 import net.pilgrim.statemachine.action.VarAction;
 import net.pilgrim.statemachine.eval.ExpressionEvaluator;
 import net.pilgrim.statemachine.model.Event;
+import net.pilgrim.statemachine.model.StateDefinition;
 import net.pilgrim.statemachine.model.StateMachineDefinition;
 import net.pilgrim.statemachine.model.Transition;
 import org.slf4j.Logger;
@@ -34,6 +35,7 @@ public class StateMachineSession {
     private final Map<String, Object> variables = new ConcurrentHashMap<>();
     private final Map<String, ScheduledFuture<?>> scheduledTasks = new ConcurrentHashMap<>();
     private final List<StateMachineListener> listeners = new CopyOnWriteArrayList<>();
+    private final AtomicBoolean started = new AtomicBoolean(false);
     private final AtomicBoolean terminated = new AtomicBoolean(false);
 
     private final Queue<Event> eventQueue = new ConcurrentLinkedQueue<>();
@@ -41,36 +43,59 @@ public class StateMachineSession {
     private boolean isProcessing = false;
 
     public StateMachineSession(StateMachineDefinition definition) {
-        this(UUID.randomUUID().toString(), definition);
+        this(UUID.randomUUID().toString(), definition, true);
     }
 
     public StateMachineSession(String sessionId, StateMachineDefinition definition) {
+        this(sessionId, definition, true);
+    }
+
+    public StateMachineSession(String sessionId, StateMachineDefinition definition, boolean autoStart) {
         this.sessionId = Objects.requireNonNull(sessionId, "sessionId must not be null");
         this.definition = Objects.requireNonNull(definition, "definition must not be null");
         this.stateVariable = definition.stateVariable();
         this.currentState = definition.initialState();
 
-        init();
+        if (autoStart) {
+            start();
+        }
     }
 
-    private void init() {
-        variables.put("sessionid", sessionId);
-        variables.put(stateVariable, currentState);
-
-        // Initialize variables
-        for (VarAction var : definition.variables()) {
-            var.execute(this, null);
+    /**
+     * Initializes variables/init actions and enters the initial state (running SCXML {@code <onentry>},
+     * automatic eventless transitions, and final-state termination checks).
+     */
+    public void start() {
+        if (!started.compareAndSet(false, true)) {
+            return;
         }
+        synchronized (processLock) {
+            isProcessing = true;
+            try {
+                variables.put("sessionid", sessionId);
+                variables.put(stateVariable, currentState);
 
-        // Run initial actions
-        for (Action action : definition.initActions()) {
-            action.execute(this, null);
-        }
+                // Initialize variables
+                for (VarAction var : definition.variables()) {
+                    var.execute(this, null);
+                }
 
-        // Sync initial state if updated by actions
-        Object sv = variables.get(stateVariable);
-        if (sv != null && !sv.toString().isBlank()) {
-            this.currentState = sv.toString();
+                // Run initial actions
+                for (Action action : definition.initActions()) {
+                    action.execute(this, null);
+                }
+
+                // Sync initial state if updated by actions
+                Object sv = variables.get(stateVariable);
+                if (sv != null && !sv.toString().isBlank()) {
+                    this.currentState = sv.toString();
+                }
+
+                enterState(this.currentState, null);
+                drainEventQueue();
+            } finally {
+                isProcessing = false;
+            }
         }
     }
 
@@ -149,6 +174,15 @@ public class StateMachineSession {
     }
 
     /**
+     * Enqueues an SCXML internal event via {@code <raise event="..."/>}.
+     */
+    public void raise(String eventName) {
+        if (eventName != null && !eventName.isBlank()) {
+            processEvent(new Event(eventName.trim(), sessionId, Collections.emptyMap()));
+        }
+    }
+
+    /**
      * Enqueues an event and processes pending events in FIFO order.
      *
      * @param event the event to process
@@ -157,6 +191,9 @@ public class StateMachineSession {
     public boolean processEvent(Event event) {
         if (terminated.get() || event == null) {
             return false;
+        }
+        if (!started.get()) {
+            start();
         }
 
         synchronized (processLock) {
@@ -167,26 +204,29 @@ public class StateMachineSession {
             }
 
             isProcessing = true;
-            boolean matchedAny = false;
             try {
-                while (!eventQueue.isEmpty()) {
-                    Event currentEv = eventQueue.poll();
-                    if (currentEv == null || terminated.get()) break;
-
-                    boolean matched = dispatchEvent(currentEv);
-                    if (matched) {
-                        matchedAny = true;
-                    }
-                    for (StateMachineListener l : listeners) {
-                        l.onEventProcessed(currentEv, matched);
-                    }
-                }
+                return drainEventQueue();
             } finally {
                 isProcessing = false;
             }
-
-            return matchedAny;
         }
+    }
+
+    private boolean drainEventQueue() {
+        boolean matchedAny = false;
+        while (!eventQueue.isEmpty()) {
+            Event currentEv = eventQueue.poll();
+            if (currentEv == null || terminated.get()) break;
+
+            boolean matched = dispatchEvent(currentEv);
+            if (matched) {
+                matchedAny = true;
+            }
+            for (StateMachineListener l : listeners) {
+                l.onEventProcessed(currentEv, matched);
+            }
+        }
+        return matchedAny;
     }
 
     private boolean dispatchEvent(Event event) {
@@ -196,23 +236,7 @@ public class StateMachineSession {
         try {
             for (Transition transition : definition.transitions()) {
                 if (transition.matches(activeState, event, variables)) {
-                    LOG.debug("Session {}: transition matched [state={}, event={}]", sessionId, activeState, event.getName());
-                    for (StateMachineListener l : listeners) {
-                        l.onTransitionFired(transition, event);
-                    }
-
-                    transition.execute(this, event);
-
-                    // Check if state changed
-                    Object updatedState = variables.get(stateVariable);
-                    if (updatedState != null && !updatedState.toString().equals(currentState)) {
-                        String old = this.currentState;
-                        this.currentState = updatedState.toString();
-                        LOG.debug("Session {}: state transitioned from '{}' to '{}'", sessionId, old, currentState);
-                        for (StateMachineListener l : listeners) {
-                            l.onStateChanged(old, currentState, event);
-                        }
-                    }
+                    executeMatchedTransition(activeState, transition, event);
                     return true;
                 }
             }
@@ -220,6 +244,118 @@ public class StateMachineSession {
             return false;
         } finally {
             variables.remove("event$");
+        }
+    }
+
+    private void executeMatchedTransition(String activeState, Transition transition, Event event) {
+        LOG.debug("Session {}: transition matched [state={}, event={}]",
+                sessionId, activeState, event != null ? event.getName() : "<eventless>");
+        for (StateMachineListener l : listeners) {
+            l.onTransitionFired(transition, event);
+        }
+
+        String explicitTarget = transition.target();
+        boolean hasExplicitTarget = explicitTarget != null && !explicitTarget.isBlank();
+
+        if (hasExplicitTarget) {
+            // SCXML §3.13 microstep order: exit source state -> transition actions -> enter target state
+            exitState(activeState, event);
+            if (terminated.get()) {
+                return;
+            }
+            for (Action action : transition.actions()) {
+                action.execute(this, event);
+                if (terminated.get()) {
+                    return;
+                }
+            }
+            String old = this.currentState;
+            this.currentState = explicitTarget;
+            variables.put(stateVariable, explicitTarget);
+            if (!Objects.equals(old, explicitTarget)) {
+                LOG.debug("Session {}: state transitioned from '{}' to '{}'", sessionId, old, explicitTarget);
+                for (StateMachineListener l : listeners) {
+                    l.onStateChanged(old, explicitTarget, event);
+                }
+            }
+            enterState(explicitTarget, event);
+        } else {
+            transition.execute(this, event);
+            if (terminated.get()) {
+                return;
+            }
+            Object updatedState = variables.get(stateVariable);
+            if (updatedState != null && !updatedState.toString().equals(currentState)) {
+                String old = this.currentState;
+                this.currentState = updatedState.toString();
+                LOG.debug("Session {}: state transitioned from '{}' to '{}'", sessionId, old, currentState);
+                for (StateMachineListener l : listeners) {
+                    l.onStateChanged(old, currentState, event);
+                }
+                enterState(this.currentState, event);
+            }
+        }
+    }
+
+    private void enterState(String stateId, Event triggerEvent) {
+        if (terminated.get() || stateId == null) {
+            return;
+        }
+        StateDefinition stateDef = definition.getState(stateId);
+        if (stateDef == null) {
+            return;
+        }
+        for (StateMachineListener l : listeners) {
+            l.onStateEntered(stateDef.id(), stateDef.finalState());
+        }
+        for (Action action : stateDef.onEntry()) {
+            action.execute(this, triggerEvent);
+            if (terminated.get()) {
+                return;
+            }
+        }
+        if (stateDef.finalState()) {
+            terminate();
+            return;
+        }
+        // SCXML automatic (eventless) transitions evaluated immediately upon entering state
+        processEventlessTransitions();
+    }
+
+    private void exitState(String stateId, Event triggerEvent) {
+        if (terminated.get() || stateId == null) {
+            return;
+        }
+        StateDefinition stateDef = definition.getState(stateId);
+        if (stateDef == null) {
+            return;
+        }
+        for (StateMachineListener l : listeners) {
+            l.onStateExited(stateDef.id());
+        }
+        for (Action action : stateDef.onExit()) {
+            action.execute(this, triggerEvent);
+            if (terminated.get()) {
+                return;
+            }
+        }
+    }
+
+    private void processEventlessTransitions() {
+        int guard = 0;
+        while (!terminated.get() && guard++ < 64) {
+            String activeState = getCurrentState();
+            Transition matched = null;
+            for (Transition transition : definition.transitions()) {
+                if (transition.matches(activeState, null, variables)) {
+                    matched = transition;
+                    break;
+                }
+            }
+            if (matched == null) {
+                break;
+            }
+            executeMatchedTransition(activeState, matched, null);
         }
     }
 
@@ -290,6 +426,9 @@ public class StateMachineSession {
         String s = exprOrLiteral.trim();
         if ((s.startsWith("'") && s.endsWith("'")) || (s.startsWith("\"") && s.endsWith("\""))) {
             return s.substring(1, s.length() - 1);
+        }
+        if (s.matches("(?i)\\d+(?:\\.\\d+)?(?:ms|s|m)")) {
+            return s;
         }
         Map<String, Object> eventScope = currentEvent != null ? Map.of("event$", currentEvent) : Collections.emptyMap();
         Object eval = ExpressionEvaluator.evaluate(s, variables, eventScope);

@@ -13,6 +13,7 @@ import org.slf4j.LoggerFactory;
 
 import java.nio.charset.StandardCharsets;
 import java.util.*;
+import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -58,6 +59,10 @@ public class VxmlGrammarMatcher {
     // ==========================================
 
     public GrammarMatchResult match(VxmlField field, String dtmfBuffer) {
+        return match(field, dtmfBuffer, null);
+    }
+
+    public GrammarMatchResult match(VxmlField field, String dtmfBuffer, Function<VxmlGrammar, String> srcResolver) {
         if (field == null || dtmfBuffer == null || dtmfBuffer.isEmpty()) {
             return GrammarMatchResult.incomplete();
         }
@@ -90,14 +95,16 @@ public class VxmlGrammarMatcher {
             }
         }
 
-        // 3. Check <grammar> elements
+        // 3. Check <grammar> elements (ordered by descending VoiceXML 3.0 weight)
         if (!field.getGrammars().isEmpty()) {
+            List<VxmlGrammar> ordered = new ArrayList<>(field.getGrammars());
+            ordered.sort(Comparator.comparingDouble(VxmlGrammar::getWeight).reversed());
             boolean hasIncomplete = false;
-            for (VxmlGrammar grammar : field.getGrammars()) {
+            for (VxmlGrammar grammar : ordered) {
                 if ("voice".equalsIgnoreCase(grammar.getMode())) {
                     continue;
                 }
-                GrammarMatchResult gramResult = matchGrammarDtmf(grammar, dtmfBuffer);
+                GrammarMatchResult gramResult = matchGrammarDtmf(grammar, dtmfBuffer, srcResolver);
                 if (gramResult.isMatch()) {
                     return gramResult;
                 }
@@ -131,6 +138,10 @@ public class VxmlGrammarMatcher {
      * @return match result
      */
     public GrammarMatchResult matchVoice(VxmlField field, String utterance) {
+        return matchVoice(field, utterance, null);
+    }
+
+    public GrammarMatchResult matchVoice(VxmlField field, String utterance, Function<VxmlGrammar, String> srcResolver) {
         if (field == null || utterance == null || utterance.isBlank()) {
             return GrammarMatchResult.noMatch();
         }
@@ -158,14 +169,16 @@ public class VxmlGrammarMatcher {
             }
         }
 
-        // 3. Check <grammar> elements in voice mode
+        // 3. Check <grammar> elements in voice mode (ordered by descending VoiceXML 3.0 weight)
         if (!field.getGrammars().isEmpty()) {
-            for (VxmlGrammar grammar : field.getGrammars()) {
+            List<VxmlGrammar> ordered = new ArrayList<>(field.getGrammars());
+            ordered.sort(Comparator.comparingDouble(VxmlGrammar::getWeight).reversed());
+            for (VxmlGrammar grammar : ordered) {
                 // Skip if grammar is strictly DTMF mode
                 if ("dtmf".equalsIgnoreCase(grammar.getMode())) {
                     continue;
                 }
-                GrammarMatchResult gramResult = matchGrammarVoice(grammar, cleanUtterance);
+                GrammarMatchResult gramResult = matchGrammarVoice(grammar, cleanUtterance, srcResolver);
                 if (gramResult.isMatch()) {
                     return gramResult;
                 }
@@ -287,8 +300,8 @@ public class VxmlGrammarMatcher {
         return GrammarMatchResult.noMatch();
     }
 
-    private GrammarMatchResult matchGrammarDtmf(VxmlGrammar grammar, String dtmfBuffer) {
-        String content = resolveGrammarContent(grammar);
+    private GrammarMatchResult matchGrammarDtmf(VxmlGrammar grammar, String dtmfBuffer, Function<VxmlGrammar, String> srcResolver) {
+        String content = resolveGrammarContent(grammar, srcResolver);
         if (content == null || content.isBlank()) {
             return GrammarMatchResult.noMatch();
         }
@@ -353,8 +366,8 @@ public class VxmlGrammarMatcher {
         return GrammarMatchResult.noMatch();
     }
 
-    private GrammarMatchResult matchGrammarVoice(VxmlGrammar grammar, String utterance) {
-        String content = resolveGrammarContent(grammar);
+    private GrammarMatchResult matchGrammarVoice(VxmlGrammar grammar, String utterance, Function<VxmlGrammar, String> srcResolver) {
+        String content = resolveGrammarContent(grammar, srcResolver);
         if (content == null || content.isBlank()) {
             return GrammarMatchResult.noMatch();
         }
@@ -386,19 +399,28 @@ public class VxmlGrammarMatcher {
         return GrammarMatchResult.noMatch();
     }
 
-    private String resolveGrammarContent(VxmlGrammar grammar) {
+    private String resolveGrammarContent(VxmlGrammar grammar, Function<VxmlGrammar, String> srcResolver) {
         if (grammar == null) return null;
         if (grammar.getInlineContent() != null && !grammar.getInlineContent().isBlank()) {
             return grammar.getInlineContent();
         }
-        if (grammar.getSrc() != null && !grammar.getSrc().isBlank() && audioLoader != null) {
-            try {
-                byte[] bytes = audioLoader.loadAudio(grammar.getSrc());
-                if (bytes != null && bytes.length > 0) {
-                    return new String(bytes, StandardCharsets.UTF_8);
+        String effectiveSrc = srcResolver != null ? srcResolver.apply(grammar) : grammar.getSrc();
+        if (effectiveSrc == null || effectiveSrc.isBlank()) {
+            effectiveSrc = grammar.getSrc();
+        }
+        if (effectiveSrc != null && !effectiveSrc.isBlank()) {
+            if (effectiveSrc.startsWith("inline:")) {
+                return effectiveSrc.substring("inline:".length()).trim();
+            }
+            if (audioLoader != null) {
+                try {
+                    byte[] bytes = audioLoader.loadAudio(effectiveSrc);
+                    if (bytes != null && bytes.length > 0) {
+                        return new String(bytes, StandardCharsets.UTF_8);
+                    }
+                } catch (Exception e) {
+                    LOG.warn("Failed to load external grammar from: {}", effectiveSrc, e);
                 }
-            } catch (Exception e) {
-                LOG.warn("Failed to load external grammar from: {}", grammar.getSrc(), e);
             }
         }
         return null;

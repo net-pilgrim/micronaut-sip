@@ -33,33 +33,30 @@ public class VxmlDocumentLoader {
     private final VxmlConfiguration config;
     private final VxmlParser parser;
 
-    private interface DocumentSource {
-        VxmlDocument load(String rawUri) throws Exception;
+    private interface RawContentSource {
+        String load(String rawUri) throws Exception;
     }
 
-    private final java.util.Map<String, DocumentSource> documentSources;
+    private final java.util.Map<String, RawContentSource> rawContentSources;
 
     @Inject
     public VxmlDocumentLoader(VxmlConfiguration config) {
         this.config = config != null ? config : new VxmlConfiguration();
         this.parser = new VxmlParser();
-        this.documentSources = new java.util.HashMap<>();
-        documentSources.put("inline", rawUri -> {
-            String xml = rawUri.substring("inline:".length()).trim();
-            return parser.parse(xml);
-        });
-        documentSources.put("classpath", rawUri -> {
+        this.rawContentSources = new java.util.HashMap<>();
+        rawContentSources.put("inline", rawUri -> rawUri.substring("inline:".length()).trim());
+        rawContentSources.put("classpath", rawUri -> {
             String path = rawUri.substring("classpath:".length());
             if (path.startsWith("/")) {
                 path = path.substring(1);
             }
-            return loadFromClasspath(path);
+            return loadRawFromClasspath(path);
         });
-        documentSources.put("http", this::loadFromHttp);
-        documentSources.put("https", this::loadFromHttp);
-        documentSources.put("file", rawUri -> {
+        rawContentSources.put("http", this::loadRawFromHttp);
+        rawContentSources.put("https", this::loadRawFromHttp);
+        rawContentSources.put("file", rawUri -> {
             String filePath = rawUri.startsWith("file://") ? rawUri.substring("file://".length()) : rawUri;
-            return loadFromFile(filePath);
+            return loadRawFromFile(filePath);
         });
     }
 
@@ -68,6 +65,24 @@ public class VxmlDocumentLoader {
     }
 
     public VxmlDocument loadDocument(String uri) throws Exception {
+        String xml = loadRawContent(uri);
+        return parser.parse(xml);
+    }
+
+    /**
+     * Loads and parses arbitrary XML data into a hardened W3C DOM {@link org.w3c.dom.Document}
+     * (used by VoiceXML 2.1 / 3.0 {@code <data>}).
+     */
+    public org.w3c.dom.Document loadXmlDom(String uri) throws Exception {
+        String xml = loadRawContent(uri);
+        return parser.parseXmlDom(xml);
+    }
+
+    /**
+     * Loads raw UTF-8 text content from inline text, classpath, file, or HTTP/HTTPS with full SSRF guardrails
+     * (used by {@code <vxml>}, {@code <data>}, and {@code <script>}).
+     */
+    public String loadRawContent(String uri) throws Exception {
         if (uri == null || uri.isBlank()) {
             throw new IllegalArgumentException("VoiceXML URI cannot be blank");
         }
@@ -75,26 +90,26 @@ public class VxmlDocumentLoader {
         String rawUri = uri.trim();
 
         if (rawUri.startsWith("<")) {
-            return parser.parse(rawUri);
+            return rawUri;
         }
 
         int colonIdx = rawUri.indexOf(':');
         if (colonIdx > 0 && colonIdx < 10) {
             String scheme = rawUri.substring(0, colonIdx).toLowerCase();
-            DocumentSource source = documentSources.get(scheme);
+            RawContentSource source = rawContentSources.get(scheme);
             if (source != null) {
                 return source.load(rawUri);
             }
         }
 
         if (rawUri.startsWith("/vxml/")) {
-            return documentSources.get("classpath").load("classpath:" + rawUri);
+            return rawContentSources.get("classpath").load("classpath:" + rawUri);
         }
 
-        return documentSources.get("file").load(rawUri);
+        return rawContentSources.get("file").load(rawUri);
     }
 
-    private VxmlDocument loadFromClasspath(String resourcePath) throws Exception {
+    private String loadRawFromClasspath(String resourcePath) throws Exception {
         ClassLoader cl = Thread.currentThread().getContextClassLoader();
         if (cl == null) {
             cl = getClass().getClassLoader();
@@ -109,12 +124,11 @@ public class VxmlDocumentLoader {
         }
 
         try (InputStream in = is) {
-            String xml = new String(in.readAllBytes(), StandardCharsets.UTF_8);
-            return parser.parse(xml);
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         }
     }
 
-    private VxmlDocument loadFromFile(String filePath) throws Exception {
+    private String loadRawFromFile(String filePath) throws Exception {
         String docDir = config.getDocumentDirectory();
         if (docDir == null || docDir.isBlank()) {
             throw new SecurityException("Local VoiceXML file loading disabled");
@@ -137,11 +151,10 @@ public class VxmlDocumentLoader {
             throw new IllegalArgumentException("VoiceXML file exceeds maximum allowed size (" + maxDocSize + " bytes)");
         }
 
-        String xml = Files.readString(path, StandardCharsets.UTF_8);
-        return parser.parse(xml);
+        return Files.readString(path, StandardCharsets.UTF_8);
     }
 
-    private VxmlDocument loadFromHttp(String urlString) throws Exception {
+    private String loadRawFromHttp(String urlString) throws Exception {
         if (!config.isHttpEnabled()) {
             throw new SecurityException("HTTP loading disabled by vxml.http-enabled=false");
         }
@@ -165,7 +178,7 @@ public class VxmlDocumentLoader {
         conn.setInstanceFollowRedirects(false);
         conn.setConnectTimeout(config.getHttpConnectTimeoutMs());
         conn.setReadTimeout(config.getHttpReadTimeoutMs());
-        conn.setRequestProperty("Accept", "application/voicexml+xml, text/xml, application/xml");
+        conn.setRequestProperty("Accept", "application/voicexml+xml, text/xml, application/xml, */*");
 
         int responseCode = conn.getResponseCode();
         if (responseCode == 404) {
@@ -191,8 +204,7 @@ public class VxmlDocumentLoader {
                 }
                 out.write(buf, 0, read);
             }
-            String xml = out.toString(StandardCharsets.UTF_8);
-            return parser.parse(xml);
+            return out.toString(StandardCharsets.UTF_8);
         } finally {
             conn.disconnect();
         }

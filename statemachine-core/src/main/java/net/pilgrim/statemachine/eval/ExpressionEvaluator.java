@@ -1,8 +1,17 @@
 package net.pilgrim.statemachine.eval;
 
 import net.pilgrim.statemachine.model.Event;
+import org.w3c.dom.Document;
+import org.w3c.dom.Element;
+import org.w3c.dom.NamedNodeMap;
+import org.w3c.dom.Node;
+import org.w3c.dom.NodeList;
 
+import java.lang.reflect.Array;
 import java.lang.reflect.Method;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 
@@ -207,7 +216,41 @@ public class ExpressionEvaluator {
             if (match('+')) {
                 return toDouble(parseUnary());
             }
-            return parsePrimary();
+            return parsePostfix(parsePrimary());
+        }
+
+        private Object parsePostfix(Object current) {
+            while (true) {
+                skipWhitespace();
+                if (pos >= input.length()) {
+                    break;
+                }
+                char c = input.charAt(pos);
+                if (c == '[') {
+                    pos++;
+                    Object index = parseTernary();
+                    skipWhitespace();
+                    match(']');
+                    current = resolveIndex(current, index);
+                } else if (c == '.') {
+                    pos++;
+                    skipWhitespace();
+                    String prop = readSimpleIdentifier();
+                    if (prop.isEmpty()) {
+                        break;
+                    }
+                    skipWhitespace();
+                    if (pos < input.length() && input.charAt(pos) == '(') {
+                        List<Object> args = parseArgumentList();
+                        current = invokeMethod(current, prop, args);
+                    } else {
+                        current = resolveProperty(current, prop);
+                    }
+                } else {
+                    break;
+                }
+            }
+            return current;
         }
 
         private Object parsePrimary() {
@@ -227,6 +270,11 @@ public class ExpressionEvaluator {
                 return result;
             }
 
+            // Array literals: [expr1, expr2, ...]
+            if (c == '[') {
+                return parseArrayLiteral();
+            }
+
             // String literals: '...' or "..."
             if (c == '\'' || c == '"') {
                 return parseStringLiteral(c);
@@ -237,13 +285,65 @@ public class ExpressionEvaluator {
                 return parseNumberLiteral();
             }
 
-            // Identifiers / keywords: true, false, null, undefined, or variable names
+            // Identifiers / keywords: true, false, null, undefined, new Array(...), or variable names
             if (Character.isJavaIdentifierStart(c)) {
                 return parseIdentifier();
             }
 
             pos++;
             return null;
+        }
+
+        private List<Object> parseArrayLiteral() {
+            pos++; // consume '['
+            List<Object> list = new ArrayList<>();
+            skipWhitespace();
+            if (match(']')) {
+                return list;
+            }
+            while (pos < input.length()) {
+                list.add(parseTernary());
+                skipWhitespace();
+                if (match(',')) {
+                    skipWhitespace();
+                    if (pos < input.length() && input.charAt(pos) == ']') {
+                        pos++;
+                        break;
+                    }
+                } else {
+                    match(']');
+                    break;
+                }
+            }
+            return list;
+        }
+
+        private List<Object> parseArgumentList() {
+            pos++; // consume '('
+            List<Object> args = new ArrayList<>();
+            skipWhitespace();
+            if (match(')')) {
+                return args;
+            }
+            while (pos < input.length()) {
+                args.add(parseTernary());
+                skipWhitespace();
+                if (match(',')) {
+                    skipWhitespace();
+                } else {
+                    match(')');
+                    break;
+                }
+            }
+            return args;
+        }
+
+        private String readSimpleIdentifier() {
+            int start = pos;
+            while (pos < input.length() && Character.isJavaIdentifierPart(input.charAt(pos))) {
+                pos++;
+            }
+            return input.substring(start, pos);
         }
 
         private String parseStringLiteral(char quote) {
@@ -307,9 +407,32 @@ public class ExpressionEvaluator {
             }
             String ident = input.substring(start, pos);
 
+            if ("new".equals(ident)) {
+                skipWhitespace();
+                String ctor = readSimpleIdentifier();
+                skipWhitespace();
+                if ("Array".equals(ctor) && pos < input.length() && input.charAt(pos) == '(') {
+                    return parseArgumentList();
+                }
+                return null;
+            }
+
             if ("true".equalsIgnoreCase(ident)) return true;
             if ("false".equalsIgnoreCase(ident)) return false;
             if ("null".equalsIgnoreCase(ident) || "undefined".equalsIgnoreCase(ident)) return null;
+
+            skipWhitespace();
+            if (pos < input.length() && input.charAt(pos) == '(') {
+                List<Object> args = parseArgumentList();
+                int lastDot = ident.lastIndexOf('.');
+                if (lastDot > 0) {
+                    String targetPath = ident.substring(0, lastDot);
+                    String methodName = ident.substring(lastDot + 1);
+                    Object target = resolveVariable(targetPath);
+                    return invokeMethod(target, methodName, args);
+                }
+                return invokeGlobalFunction(ident, args);
+            }
 
             return resolveVariable(ident);
         }
@@ -324,19 +447,32 @@ public class ExpressionEvaluator {
                 }
             }
 
-            // Dotted resolution: e.g. event$.values.target or session.id
+            // Dotted resolution with longest prefix lookup (supports keys like "application.lastresult$")
             if (path.contains(".")) {
                 String[] parts = path.split("\\.");
                 Object current = null;
-                for (Map<String, Object> scope : scopes) {
-                    if (scope != null && scope.containsKey(parts[0])) {
-                        current = scope.get(parts[0]);
+                int nextPartIndex = -1;
+
+                for (int prefixLen = parts.length - 1; prefixLen >= 1; prefixLen--) {
+                    StringBuilder prefix = new StringBuilder(parts[0]);
+                    for (int j = 1; j < prefixLen; j++) {
+                        prefix.append('.').append(parts[j]);
+                    }
+                    String candidateKey = prefix.toString();
+                    for (Map<String, Object> scope : scopes) {
+                        if (scope != null && scope.containsKey(candidateKey)) {
+                            current = scope.get(candidateKey);
+                            nextPartIndex = prefixLen;
+                            break;
+                        }
+                    }
+                    if (nextPartIndex != -1) {
                         break;
                     }
                 }
-                if (current == null) return null;
+                if (current == null || nextPartIndex == -1) return null;
 
-                for (int i = 1; i < parts.length; i++) {
+                for (int i = nextPartIndex; i < parts.length; i++) {
                     current = resolveProperty(current, parts[i]);
                     if (current == null) {
                         return null;
@@ -346,6 +482,139 @@ public class ExpressionEvaluator {
             }
 
             return null;
+        }
+
+        private Object resolveIndex(Object target, Object index) {
+            if (target == null || index == null) {
+                return null;
+            }
+            if (target instanceof Map<?, ?> map) {
+                if (map.containsKey(index)) {
+                    return map.get(index);
+                }
+                String keyStr = String.valueOf(index);
+                if (map.containsKey(keyStr)) {
+                    return map.get(keyStr);
+                }
+                if (index instanceof Number n && n.intValue() == 0 && map.containsKey("0")) {
+                    return map.get("0");
+                }
+                return null;
+            }
+            int idx = (int) toLong(index);
+            if (idx < 0) {
+                return null;
+            }
+            if (target instanceof List<?> list) {
+                return idx < list.size() ? list.get(idx) : null;
+            }
+            if (target instanceof NodeList nodeList) {
+                return idx < nodeList.getLength() ? nodeList.item(idx) : null;
+            }
+            if (target.getClass().isArray()) {
+                return idx < Array.getLength(target) ? Array.get(target, idx) : null;
+            }
+            if (target instanceof String s) {
+                return idx < s.length() ? String.valueOf(s.charAt(idx)) : null;
+            }
+            return null;
+        }
+
+        private Object invokeGlobalFunction(String name, List<Object> args) {
+            if ("parseInt".equals(name) && !args.isEmpty()) {
+                return (int) toLong(args.get(0));
+            }
+            if ("parseFloat".equals(name) && !args.isEmpty()) {
+                return toDouble(args.get(0));
+            }
+            if ("String".equals(name) && !args.isEmpty()) {
+                return stringify(args.get(0));
+            }
+            if ("Number".equals(name) && !args.isEmpty()) {
+                return toDouble(args.get(0));
+            }
+            if ("Boolean".equals(name) && !args.isEmpty()) {
+                return isTruthy(args.get(0));
+            }
+            return null;
+        }
+
+        private Object invokeMethod(Object target, String methodName, List<Object> args) {
+            if (target == null) {
+                return null;
+            }
+            if (target instanceof Document doc) {
+                if ("getElementsByTagName".equals(methodName) && !args.isEmpty()) {
+                    return nodeListToList(doc.getElementsByTagName(stringify(args.get(0))));
+                }
+                if ("getElementById".equals(methodName) && !args.isEmpty()) {
+                    return doc.getElementById(stringify(args.get(0)));
+                }
+            }
+            if (target instanceof Element el) {
+                if ("getElementsByTagName".equals(methodName) && !args.isEmpty()) {
+                    return nodeListToList(el.getElementsByTagName(stringify(args.get(0))));
+                }
+                if ("getAttribute".equals(methodName) && !args.isEmpty()) {
+                    return el.getAttribute(stringify(args.get(0)));
+                }
+                if ("hasAttribute".equals(methodName) && !args.isEmpty()) {
+                    return el.hasAttribute(stringify(args.get(0)));
+                }
+            }
+            if (target instanceof NodeList nl) {
+                if ("item".equals(methodName) && !args.isEmpty()) {
+                    int idx = (int) toLong(args.get(0));
+                    return (idx >= 0 && idx < nl.getLength()) ? nl.item(idx) : null;
+                }
+            }
+            if (target instanceof List<?> list) {
+                if ("item".equals(methodName) && !args.isEmpty()) {
+                    int idx = (int) toLong(args.get(0));
+                    return (idx >= 0 && idx < list.size()) ? list.get(idx) : null;
+                }
+                if ("join".equals(methodName)) {
+                    String sep = args.isEmpty() ? "," : stringify(args.get(0));
+                    StringBuilder sb = new StringBuilder();
+                    for (int i = 0; i < list.size(); i++) {
+                        if (i > 0) sb.append(sep);
+                        sb.append(stringify(list.get(i)));
+                    }
+                    return sb.toString();
+                }
+                if ("includes".equals(methodName) || "contains".equals(methodName)) {
+                    return !args.isEmpty() && list.contains(args.get(0));
+                }
+            }
+            if (target instanceof String s) {
+                return switch (methodName) {
+                    case "toLowerCase" -> s.toLowerCase();
+                    case "toUpperCase" -> s.toUpperCase();
+                    case "trim" -> s.trim();
+                    case "contains", "includes" -> !args.isEmpty() && s.contains(stringify(args.get(0)));
+                    case "startsWith" -> !args.isEmpty() && s.startsWith(stringify(args.get(0)));
+                    case "endsWith" -> !args.isEmpty() && s.endsWith(stringify(args.get(0)));
+                    case "split" -> args.isEmpty() ? List.of(s) : new ArrayList<>(List.of(s.split(java.util.regex.Pattern.quote(stringify(args.get(0))))));
+                    case "substring" -> {
+                        if (args.isEmpty()) yield s;
+                        int startIdx = Math.max(0, Math.min(s.length(), (int) toLong(args.get(0))));
+                        int endIdx = args.size() > 1 ? Math.max(startIdx, Math.min(s.length(), (int) toLong(args.get(1)))) : s.length();
+                        yield s.substring(startIdx, endIdx);
+                    }
+                    default -> null;
+                };
+            }
+            return null;
+        }
+
+        private List<Node> nodeListToList(NodeList nodeList) {
+            List<Node> result = new ArrayList<>();
+            if (nodeList != null) {
+                for (int i = 0; i < nodeList.getLength(); i++) {
+                    result.add(nodeList.item(i));
+                }
+            }
+            return result;
         }
 
         private Object resolveProperty(Object obj, String propName) {
@@ -367,6 +636,42 @@ public class ExpressionEvaluator {
                     }
                 }
                 return null;
+            }
+            if ("length".equals(propName)) {
+                if (obj instanceof Collection<?> c) return c.size();
+                if (obj instanceof String s) return s.length();
+                if (obj instanceof NodeList nl) return nl.getLength();
+                if (obj.getClass().isArray()) return Array.getLength(obj);
+            }
+            if (obj instanceof Document doc && "documentElement".equals(propName)) {
+                return doc.getDocumentElement();
+            }
+            if (obj instanceof Node node) {
+                switch (propName) {
+                    case "tagName", "nodeName" -> { return node.getNodeName(); }
+                    case "localName" -> { return node.getLocalName(); }
+                    case "textContent" -> { return node.getTextContent(); }
+                    case "data", "nodeValue" -> { return node.getNodeValue(); }
+                    case "firstChild" -> { return node.getFirstChild(); }
+                    case "lastChild" -> { return node.getLastChild(); }
+                    case "childNodes" -> { return nodeListToList(node.getChildNodes()); }
+                    case "parentNode" -> { return node.getParentNode(); }
+                    case "attributes" -> {
+                        NamedNodeMap attrs = node.getAttributes();
+                        if (attrs == null) return Map.of();
+                        java.util.LinkedHashMap<String, String> attrMap = new java.util.LinkedHashMap<>();
+                        for (int i = 0; i < attrs.getLength(); i++) {
+                            Node a = attrs.item(i);
+                            attrMap.put(a.getNodeName(), a.getNodeValue());
+                        }
+                        return attrMap;
+                    }
+                    default -> {
+                        if (node instanceof Element el && el.hasAttribute(propName)) {
+                            return el.getAttribute(propName);
+                        }
+                    }
+                }
             }
             try {
                 String getter = "get" + Character.toUpperCase(propName.charAt(0)) + propName.substring(1);

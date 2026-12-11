@@ -5,9 +5,17 @@ Thank you for your interest in contributing to **Micronaut SIP**!
 ## Development Setup
 
 ### Prerequisites
-- **JDK 21+** (JDK 25 recommended)
+- **JDK 25** (recommended)
 - **Gradle 9+** (or use `./gradlew`)
 - Optional: **GraalVM Native Image** for native binary builds
+- Optional: **Dev Container** ([`.devcontainer/devcontainer.json`](../.devcontainer/devcontainer.json)) with VS Code Dev Containers, GitHub Codespaces, Podman, or Docker (`docker.io/library/gradle:jdk25`)
+
+### Containerized Build (No Local JDK Required)
+```bash
+podman run --rm --userns=keep-id --user 1000:1000 --security-opt label=disable \
+  -v "$PWD:/workspace" -v micronaut-sip-gradle-cache:/home/gradle/.gradle -w /workspace \
+  docker.io/library/gradle:jdk25 ./gradlew check test --no-daemon
+```
 
 ### Build & Run Tests
 ```bash

@@ -12,10 +12,18 @@ public class VxmlForm implements VxmlNode {
 
     private final String id;
     private final List<VxmlFormItem> items;
+    private final List<VxmlProperty> properties;
+    private final List<VxmlCatch> catches;
 
     public VxmlForm(String id, List<VxmlFormItem> items) {
+        this(id, items, List.of(), List.of());
+    }
+
+    public VxmlForm(String id, List<VxmlFormItem> items, List<VxmlProperty> properties, List<VxmlCatch> catches) {
         this.id = id != null ? id.trim() : null;
         this.items = items != null ? new ArrayList<>(items) : new ArrayList<>();
+        this.properties = properties != null ? new ArrayList<>(properties) : new ArrayList<>();
+        this.catches = catches != null ? new ArrayList<>(catches) : new ArrayList<>();
     }
 
     public String getId() {
@@ -24,6 +32,14 @@ public class VxmlForm implements VxmlNode {
 
     public List<VxmlFormItem> getItems() {
         return Collections.unmodifiableList(items);
+    }
+
+    public List<VxmlProperty> getProperties() {
+        return Collections.unmodifiableList(properties);
+    }
+
+    public List<VxmlCatch> getCatches() {
+        return Collections.unmodifiableList(catches);
     }
 
     @Override

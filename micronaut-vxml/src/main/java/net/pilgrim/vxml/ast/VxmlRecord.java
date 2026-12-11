@@ -25,6 +25,7 @@ public final class VxmlRecord implements VxmlFormItem {
     private final List<VxmlPrompt> prompts;
     private final VxmlFilled filled;
     private final VxmlNoInput noInput;
+    private final List<VxmlCatch> catches;
 
     public VxmlRecord(String name,
                       String cond,
@@ -37,6 +38,21 @@ public final class VxmlRecord implements VxmlFormItem {
                       List<VxmlPrompt> prompts,
                       VxmlFilled filled,
                       VxmlNoInput noInput) {
+        this(name, cond, expr, beep, maxtimeMs, finalsilenceMs, dtmfterm, type, prompts, filled, noInput, List.of());
+    }
+
+    public VxmlRecord(String name,
+                      String cond,
+                      String expr,
+                      boolean beep,
+                      long maxtimeMs,
+                      long finalsilenceMs,
+                      boolean dtmfterm,
+                      String type,
+                      List<VxmlPrompt> prompts,
+                      VxmlFilled filled,
+                      VxmlNoInput noInput,
+                      List<VxmlCatch> catches) {
         this.name = name != null && !name.isBlank() ? name.trim() : "recording";
         this.cond = cond != null ? cond.trim() : null;
         this.expr = expr != null ? expr.trim() : null;
@@ -48,6 +64,7 @@ public final class VxmlRecord implements VxmlFormItem {
         this.prompts = prompts != null ? new ArrayList<>(prompts) : new ArrayList<>();
         this.filled = filled;
         this.noInput = noInput;
+        this.catches = catches != null ? new ArrayList<>(catches) : new ArrayList<>();
     }
 
     @Override
@@ -94,6 +111,10 @@ public final class VxmlRecord implements VxmlFormItem {
 
     public VxmlNoInput getNoInput() {
         return noInput;
+    }
+
+    public List<VxmlCatch> getCatches() {
+        return Collections.unmodifiableList(catches);
     }
 
     /**
