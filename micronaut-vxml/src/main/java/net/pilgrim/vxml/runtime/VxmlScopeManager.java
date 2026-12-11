@@ -10,7 +10,6 @@ import net.pilgrim.vxml.ast.VxmlVar;
 import net.pilgrim.vxml.eval.VxmlExpressionEvaluator;
 import org.w3c.dom.NodeList;
 
-import java.lang.reflect.Array;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -186,31 +185,28 @@ final class VxmlScopeManager {
 
     List<Object> resolveIterable(Object value) {
         if (value == null) return List.of();
-        if (value instanceof List<?> list) {
-            return new ArrayList<>(list);
-        }
-        if (value instanceof Collection<?> col) {
-            return new ArrayList<>(col);
-        }
-        if (value instanceof NodeList nl) {
-            List<Object> result = new ArrayList<>(nl.getLength());
-            for (int i = 0; i < nl.getLength(); i++) {
-                result.add(nl.item(i));
+        return switch (value) {
+            case List<?> list -> new ArrayList<>(list);
+            case Collection<?> col -> new ArrayList<>(col);
+            case NodeList nl -> {
+                List<Object> result = new ArrayList<>(nl.getLength());
+                for (int i = 0; i < nl.getLength(); i++) {
+                    result.add(nl.item(i));
+                }
+                yield result;
             }
-            return result;
-        }
-        if (value.getClass().isArray()) {
-            int len = Array.getLength(value);
-            List<Object> result = new ArrayList<>(len);
-            for (int i = 0; i < len; i++) {
-                result.add(Array.get(value, i));
-            }
-            return result;
-        }
-        if (value instanceof String s && !s.isBlank()) {
-            return Arrays.stream(s.split(",")).map(String::trim).map(v -> (Object) v).toList();
-        }
-        return List.of(value);
+            case Object[] arr -> new ArrayList<>(Arrays.asList(arr));
+            case int[] arr -> { List<Object> r = new ArrayList<>(arr.length); for (int v : arr) r.add(v); yield r; }
+            case long[] arr -> { List<Object> r = new ArrayList<>(arr.length); for (long v : arr) r.add(v); yield r; }
+            case double[] arr -> { List<Object> r = new ArrayList<>(arr.length); for (double v : arr) r.add(v); yield r; }
+            case float[] arr -> { List<Object> r = new ArrayList<>(arr.length); for (float v : arr) r.add(v); yield r; }
+            case short[] arr -> { List<Object> r = new ArrayList<>(arr.length); for (short v : arr) r.add(v); yield r; }
+            case byte[] arr -> { List<Object> r = new ArrayList<>(arr.length); for (byte v : arr) r.add(v); yield r; }
+            case boolean[] arr -> { List<Object> r = new ArrayList<>(arr.length); for (boolean v : arr) r.add(v); yield r; }
+            case char[] arr -> { List<Object> r = new ArrayList<>(arr.length); for (char v : arr) r.add(v); yield r; }
+            case String s when !s.isBlank() -> Arrays.stream(s.split(",")).map(String::trim).map(v -> (Object) v).toList();
+            default -> List.of(value);
+        };
     }
 
     /**

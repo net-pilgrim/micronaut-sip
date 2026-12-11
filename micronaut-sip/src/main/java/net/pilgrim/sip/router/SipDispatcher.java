@@ -75,7 +75,7 @@ public class SipDispatcher implements ExecutableMethodProcessor<SipController> {
         this.configuration = configuration != null ? configuration : new SipServerConfiguration();
         this.metrics = metrics != null ? metrics : SipMetrics.NOOP;
         this.routeRegistry = new SipRouteRegistry(beanContext);
-        this.filterPipeline = new SipFilterPipeline(filters);
+        this.filterPipeline = new SipFilterPipeline(beanContext, filters);
         this.validator = new SipRequestValidator(this.metrics);
         this.transactionManager = new SipTransactionManager(this.configuration, this.sessionManager, this.metrics);
     }

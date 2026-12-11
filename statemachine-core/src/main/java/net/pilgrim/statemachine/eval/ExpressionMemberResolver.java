@@ -1,5 +1,7 @@
 package net.pilgrim.statemachine.eval;
 
+import io.micronaut.core.beans.BeanIntrospection;
+import io.micronaut.core.beans.BeanIntrospector;
 import net.pilgrim.statemachine.model.Event;
 import org.w3c.dom.Document;
 import org.w3c.dom.Element;
@@ -7,8 +9,6 @@ import org.w3c.dom.NamedNodeMap;
 import org.w3c.dom.Node;
 import org.w3c.dom.NodeList;
 
-import java.lang.reflect.Array;
-import java.lang.reflect.Method;
 import java.util.*;
 import java.util.regex.Pattern;
 
@@ -16,13 +16,10 @@ import static net.pilgrim.statemachine.eval.ExpressionOperations.*;
 
 /**
  * Resolves scoped variables, array/map indexing, built-in global functions,
- * DOM/String/List methods, and object properties for {@link ExpressionEvaluator}.
+ * DOM/String/List methods, and compile-time {@code @Introspected} bean properties
+ * via Micronaut {@link BeanIntrospector} (zero runtime reflection).
  */
 final class ExpressionMemberResolver {
-
-    private static final Set<String> BLOCKED_REFLECTION_PROPS = Set.of(
-            "class", "classLoader", "protectionDomain", "module", "declaringClass", "enclosingClass"
-    );
 
     private final ExpressionEvaluator.PropertyResolver customResolver;
     private final Map<String, Object>[] scopes;
@@ -83,11 +80,21 @@ final class ExpressionMemberResolver {
         }
         int idx = (int) toLong(index);
         if (idx < 0) return null;
-        if (target instanceof List<?> list) return idx < list.size() ? list.get(idx) : null;
-        if (target instanceof NodeList nodeList) return idx < nodeList.getLength() ? nodeList.item(idx) : null;
-        if (target.getClass().isArray()) return idx < Array.getLength(target) ? Array.get(target, idx) : null;
-        if (target instanceof String s) return idx < s.length() ? String.valueOf(s.charAt(idx)) : null;
-        return null;
+        return switch (target) {
+            case List<?> list -> idx < list.size() ? list.get(idx) : null;
+            case NodeList nodeList -> idx < nodeList.getLength() ? nodeList.item(idx) : null;
+            case String s -> idx < s.length() ? String.valueOf(s.charAt(idx)) : null;
+            case Object[] arr -> idx < arr.length ? arr[idx] : null;
+            case int[] arr -> idx < arr.length ? arr[idx] : null;
+            case long[] arr -> idx < arr.length ? arr[idx] : null;
+            case double[] arr -> idx < arr.length ? arr[idx] : null;
+            case float[] arr -> idx < arr.length ? arr[idx] : null;
+            case short[] arr -> idx < arr.length ? arr[idx] : null;
+            case byte[] arr -> idx < arr.length ? arr[idx] : null;
+            case boolean[] arr -> idx < arr.length ? arr[idx] : null;
+            case char[] arr -> idx < arr.length ? arr[idx] : null;
+            default -> null;
+        };
     }
 
     Object invokeGlobalFunction(String name, List<Object> args) {
@@ -152,10 +159,8 @@ final class ExpressionMemberResolver {
             return null;
         }
         if ("length".equals(propName)) {
-            if (obj instanceof Collection<?> c) return c.size();
-            if (obj instanceof String s) return s.length();
-            if (obj instanceof NodeList nl) return nl.getLength();
-            if (obj.getClass().isArray()) return Array.getLength(obj);
+            Integer len = resolveLength(obj);
+            if (len != null) return len;
         }
         if (obj instanceof Document doc && "documentElement".equals(propName)) {
             return doc.getDocumentElement();
@@ -164,7 +169,38 @@ final class ExpressionMemberResolver {
             Object domProp = resolveDomNodeProperty(node, propName);
             if (domProp != null) return domProp;
         }
-        return resolveBeanGetterSafe(obj, propName);
+        return resolveIntrospectedProperty(obj, propName);
+    }
+
+    @SuppressWarnings("unchecked")
+    private static <T> Object resolveIntrospectedProperty(T obj, String propName) {
+        Optional<BeanIntrospection<T>> introspectionOpt =
+                BeanIntrospector.SHARED.findIntrospection((Class<T>) obj.getClass());
+        if (introspectionOpt.isEmpty()) {
+            return null;
+        }
+        return introspectionOpt.get()
+                .getProperty(propName)
+                .map(prop -> prop.get(obj))
+                .orElse(null);
+    }
+
+    private static Integer resolveLength(Object obj) {
+        return switch (obj) {
+            case Collection<?> c -> c.size();
+            case String s -> s.length();
+            case NodeList nl -> nl.getLength();
+            case Object[] arr -> arr.length;
+            case int[] arr -> arr.length;
+            case long[] arr -> arr.length;
+            case double[] arr -> arr.length;
+            case float[] arr -> arr.length;
+            case short[] arr -> arr.length;
+            case byte[] arr -> arr.length;
+            case boolean[] arr -> arr.length;
+            case char[] arr -> arr.length;
+            default -> null;
+        };
     }
 
     private static Object invokeListMethod(List<?> list, String methodName, List<Object> args) {
@@ -228,25 +264,6 @@ final class ExpressionMemberResolver {
             }
             default -> (node instanceof Element el && el.hasAttribute(propName)) ? el.getAttribute(propName) : null;
         };
-    }
-
-    private static Object resolveBeanGetterSafe(Object obj, String propName) {
-        if (BLOCKED_REFLECTION_PROPS.contains(propName) || obj instanceof Class<?> || obj instanceof ClassLoader) {
-            return null;
-        }
-        String cap = Character.toUpperCase(propName.charAt(0)) + propName.substring(1);
-        for (String prefix : new String[]{"get", "is"}) {
-            try {
-                Method method = obj.getClass().getMethod(prefix + cap);
-                if (method.getDeclaringClass() == Object.class) {
-                    return null;
-                }
-                return method.invoke(obj);
-            } catch (Exception ignored) {
-                // try next prefix
-            }
-        }
-        return null;
     }
 
     private static List<Node> nodeListToList(NodeList nodeList) {

@@ -1,5 +1,6 @@
 package net.pilgrim.sip.security;
 
+import io.micronaut.core.io.ResourceResolver;
 import io.netty.handler.ssl.ClientAuth;
 import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslContextBuilder;
@@ -118,9 +119,10 @@ public final class SipSslContextFactory {
         char[] pwd = (password != null) ? password.toCharArray() : new char[0];
 
         File file = new File(path);
+        String normalized = path.startsWith("/") ? path.substring(1) : path;
         InputStream rawStream = file.exists()
                 ? new FileInputStream(file)
-                : Thread.currentThread().getContextClassLoader().getResourceAsStream(path);
+                : new ResourceResolver().getResourceAsStream("classpath:" + normalized).orElse(null);
         if (rawStream == null) {
             throw new IllegalArgumentException("Keystore not found at file or classpath: " + path);
         }

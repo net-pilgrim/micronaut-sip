@@ -1,5 +1,6 @@
 package net.pilgrim.vxml.loader;
 
+import io.micronaut.core.io.ResourceResolver;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
 import net.pilgrim.vxml.ast.VxmlDocument;
@@ -109,19 +110,12 @@ public class VxmlDocumentLoader {
         return rawContentSources.get("file").load(rawUri);
     }
 
-    private String loadRawFromClasspath(String resourcePath) throws Exception {
-        ClassLoader cl = Thread.currentThread().getContextClassLoader();
-        if (cl == null) {
-            cl = getClass().getClassLoader();
-        }
+    private final ResourceResolver resourceResolver = new ResourceResolver();
 
-        InputStream is = cl.getResourceAsStream(resourcePath);
-        if (is == null && !resourcePath.startsWith("/")) {
-            is = cl.getResourceAsStream("/" + resourcePath);
-        }
-        if (is == null) {
-            throw new FileNotFoundException("VoiceXML classpath resource not found: " + resourcePath);
-        }
+    private String loadRawFromClasspath(String resourcePath) throws Exception {
+        String normalized = resourcePath.startsWith("/") ? resourcePath.substring(1) : resourcePath;
+        InputStream is = resourceResolver.getResourceAsStream("classpath:" + normalized)
+                .orElseThrow(() -> new FileNotFoundException("VoiceXML classpath resource not found: " + resourcePath));
 
         try (InputStream in = is) {
             return new String(in.readAllBytes(), StandardCharsets.UTF_8);

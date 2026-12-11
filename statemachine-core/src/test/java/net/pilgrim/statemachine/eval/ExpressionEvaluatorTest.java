@@ -1,5 +1,6 @@
 package net.pilgrim.statemachine.eval;
 
+import io.micronaut.core.annotation.Introspected;
 import net.pilgrim.statemachine.model.Event;
 import org.junit.jupiter.api.Test;
 
@@ -93,10 +94,15 @@ class ExpressionEvaluatorTest {
         assertTrue(ExpressionEvaluator.isTruthy(new HashMap<>()));
     }
 
+    @Introspected
     public static class DummyBean {
         private String name = "BeanName";
         public String getName() { return name; }
         public boolean isActive() { return true; }
+    }
+
+    public static class NonIntrospectedBean {
+        public String getSecret() { return "top-secret"; }
     }
 
     @Test
@@ -132,6 +138,14 @@ class ExpressionEvaluatorTest {
         // Missing property / nonexistent scope
         assertNull(ExpressionEvaluator.evaluate("nonexistent", scope1));
         assertNull(ExpressionEvaluator.evaluate("mapData.missing", scope1, scope2));
+
+        // Compile-time introspection only: non-@Introspected objects and Class/ClassLoader traversal must return null
+        Map<String, Object> secScope = Map.of("bean", new DummyBean(), "plain", new NonIntrospectedBean());
+        assertNull(ExpressionEvaluator.evaluate("plain.secret", secScope));
+        assertNull(ExpressionEvaluator.evaluate("bean.class", secScope));
+        assertNull(ExpressionEvaluator.evaluate("bean.class.classLoader", secScope));
+        assertNull(ExpressionEvaluator.evaluate("bean.class.protectionDomain", secScope));
+        assertNull(ExpressionEvaluator.evaluate("bean.class.module", secScope));
     }
 
     @Test

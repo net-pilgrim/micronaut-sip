@@ -1,5 +1,7 @@
 package net.pilgrim.sgw.m3ua;
 
+import com.sun.nio.sctp.MessageInfo;
+import com.sun.nio.sctp.SctpChannel;
 import net.pilgrim.sgw.asn1.inap.InapCamelCodec;
 import net.pilgrim.sgw.asn1.tcap.TcapBerCodec;
 import net.pilgrim.sgw.m3ua.sccp.SccpCodec;
@@ -50,7 +52,7 @@ public class M3uaClient implements Closeable {
 
     private volatile State state = State.DOWN;
     private Socket tcpSocket;
-    private Object sctpChannel; // com.sun.nio.sctp.SctpChannel if used
+    private SctpChannel sctpChannel;
     private OutputStream outputStream;
     private InputStream inputStream;
     private Thread workerThread;
@@ -133,17 +135,14 @@ public class M3uaClient implements Closeable {
         inputStream = tcpSocket.getInputStream();
     }
 
-    @SuppressWarnings("unchecked")
     private void tryConnectSctp() throws Exception {
         try {
-            Class<?> channelClass = Class.forName("com.sun.nio.sctp.SctpChannel");
-            java.lang.reflect.Method openMethod = channelClass.getMethod("open");
-            sctpChannel = openMethod.invoke(null);
-            java.lang.reflect.Method connectMethod = channelClass.getMethod("connect", java.net.SocketAddress.class);
-            connectMethod.invoke(sctpChannel, new InetSocketAddress(host, port));
+            sctpChannel = SctpChannel.open();
+            sctpChannel.connect(new InetSocketAddress(host, port));
             LOG.info("Connected M3UA over native SCTP to {}:{}", host, port);
         } catch (Throwable t) {
             LOG.warn("Native SCTP not available ({}), falling back to TCP transport", t.getMessage());
+            sctpChannel = null;
             connectTcp();
         }
     }
@@ -151,17 +150,10 @@ public class M3uaClient implements Closeable {
     private synchronized void sendRaw(byte[] bytes) {
         try {
             if (sctpChannel != null) {
-                Class<?> channelClass = sctpChannel.getClass();
-                Class<?> messageInfoClass = Class.forName("com.sun.nio.sctp.MessageInfo");
-                java.lang.reflect.Method createOutgoingMethod = messageInfoClass.getMethod("createOutgoing", java.net.SocketAddress.class, int.class);
-                Object msgInfo = createOutgoingMethod.invoke(null, null, 0);
-
+                MessageInfo msgInfo = MessageInfo.createOutgoing(null, 0);
                 // Set PPI = 3 (M3UA)
-                java.lang.reflect.Method ppiMethod = messageInfoClass.getMethod("payloadProtocolID", int.class);
-                ppiMethod.invoke(msgInfo, 3);
-
-                java.lang.reflect.Method sendMethod = channelClass.getMethod("send", ByteBuffer.class, messageInfoClass);
-                sendMethod.invoke(sctpChannel, ByteBuffer.wrap(bytes), msgInfo);
+                msgInfo.payloadProtocolID(3);
+                sctpChannel.send(ByteBuffer.wrap(bytes), msgInfo);
             } else if (outputStream != null) {
                 outputStream.write(bytes);
                 outputStream.flush();
@@ -193,9 +185,7 @@ public class M3uaClient implements Closeable {
                     handleIncoming(M3uaCodec.decode(fullMsg));
                 } else if (sctpChannel != null) {
                     ByteBuffer buf = ByteBuffer.allocate(65535);
-                    Class<?> channelClass = sctpChannel.getClass();
-                    java.lang.reflect.Method receiveMethod = channelClass.getMethod("receive", ByteBuffer.class, Object.class, com.sun.nio.sctp.NotificationHandler.class);
-                    Object msgInfo = receiveMethod.invoke(sctpChannel, buf, null, null);
+                    MessageInfo msgInfo = sctpChannel.receive(buf, null, null);
                     if (msgInfo == null) break;
                     buf.flip();
                     byte[] data = new byte[buf.remaining()];
@@ -329,9 +319,7 @@ public class M3uaClient implements Closeable {
         try {
             if (tcpSocket != null) tcpSocket.close();
             if (sctpChannel != null) {
-                Class<?> channelClass = sctpChannel.getClass();
-                java.lang.reflect.Method closeMethod = channelClass.getMethod("close");
-                closeMethod.invoke(sctpChannel);
+                sctpChannel.close();
             }
         } catch (Exception ignored) {}
     }

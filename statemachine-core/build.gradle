@@ -1,13 +1,21 @@
 plugins {
-    id("java-library")
+    id("io.micronaut.library") version "5.0.2"
     id("maven-publish")
 }
 
 version = "0.1." + (findProperty("buildNumber") ?: "3")
 group = "net.pilgrim"
 
+repositories {
+    mavenCentral()
+}
+
 dependencies {
-    api("org.slf4j:slf4j-api:2.0.17")
+    annotationProcessor("io.micronaut:micronaut-inject-java")
+    testAnnotationProcessor("io.micronaut:micronaut-inject-java")
+
+    api("io.micronaut:micronaut-core")
+    api("org.slf4j:slf4j-api")
 
     testImplementation(platform("org.junit:junit-bom:5.12.2"))
     testImplementation("org.junit.jupiter:junit-jupiter-api")
@@ -20,6 +28,14 @@ java {
     targetCompatibility = JavaVersion.toVersion("25")
     withSourcesJar()
     withJavadocJar()
+}
+
+micronaut {
+    testRuntime("junit5")
+    processing {
+        incremental(true)
+        annotations("net.pilgrim.statemachine.*")
+    }
 }
 
 tasks.withType(JavaCompile).configureEach {

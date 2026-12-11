@@ -1,5 +1,8 @@
 package net.pilgrim.sip.router;
 
+import io.micronaut.context.BeanContext;
+import io.micronaut.core.annotation.AnnotationValue;
+import io.micronaut.inject.BeanDefinition;
 import net.pilgrim.sip.annotation.SipFilter;
 import net.pilgrim.sip.filter.SipFilterChain;
 import net.pilgrim.sip.filter.SipServerFilter;
@@ -12,17 +15,21 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Optional;
 import java.util.concurrent.CopyOnWriteArrayList;
 
 /**
  * Manages ordered {@link SipServerFilter} beans and constructs the reactive
- * {@link SipFilterChain} for each incoming SIP request.
+ * {@link SipFilterChain} for each incoming SIP request using Micronaut compile-time
+ * {@link BeanDefinition} annotation metadata whenever available.
  */
 final class SipFilterPipeline {
 
+    private final BeanContext beanContext;
     private final List<SipServerFilter> filters = new CopyOnWriteArrayList<>();
 
-    SipFilterPipeline(List<SipServerFilter> initialFilters) {
+    SipFilterPipeline(BeanContext beanContext, List<SipServerFilter> initialFilters) {
+        this.beanContext = beanContext;
         if (initialFilters != null) {
             filters.addAll(initialFilters);
             sortFilters();
@@ -64,19 +71,43 @@ final class SipFilterPipeline {
         if (!filter.matches(request)) {
             return false;
         }
+        // Prefer compile-time Micronaut BeanDefinition annotation metadata (zero reflection)
+        if (beanContext != null) {
+            Optional<? extends BeanDefinition<?>> defOpt = beanContext.findBeanDefinition(filter.getClass());
+            if (defOpt.isPresent()) {
+                Optional<AnnotationValue<SipFilter>> annOpt =
+                        defOpt.get().getAnnotationMetadata().findAnnotation(SipFilter.class);
+                if (annOpt.isEmpty()) {
+                    return true;
+                }
+                AnnotationValue<SipFilter> annVal = annOpt.get();
+                SipMethod[] methods = annVal.enumValues("methods", SipMethod.class);
+                String[] customMethods = annVal.stringValues("customMethods");
+                String[] patterns = annVal.stringValues("patterns");
+                return matchesAnnotationRules(methods, customMethods, patterns, request);
+            }
+        }
         SipFilter ann = filter.getClass().getAnnotation(SipFilter.class);
         if (ann != null) {
-            if (ann.methods().length > 0 && !matchesMethod(ann.methods(), request.getMethod())) {
+            return matchesAnnotationRules(ann.methods(), ann.customMethods(), ann.patterns(), request);
+        }
+        return true;
+    }
+
+    private static boolean matchesAnnotationRules(SipMethod[] methods,
+                                                  String[] customMethods,
+                                                  String[] patterns,
+                                                  SipRequest request) {
+        if (methods.length > 0 && !matchesMethod(methods, request.getMethod())) {
+            return false;
+        }
+        if (customMethods.length > 0 && !matchesCustomMethod(customMethods, request.getMethodName())) {
+            return false;
+        }
+        if (patterns.length > 0) {
+            String uriStr = request.getUri() != null ? request.getUri().toString() : "";
+            if (!matchesAnyPattern(patterns, uriStr)) {
                 return false;
-            }
-            if (ann.customMethods().length > 0 && !matchesCustomMethod(ann.customMethods(), request.getMethodName())) {
-                return false;
-            }
-            if (ann.patterns().length > 0) {
-                String uriStr = request.getUri() != null ? request.getUri().toString() : "";
-                if (!matchesAnyPattern(ann.patterns(), uriStr)) {
-                    return false;
-                }
             }
         }
         return true;
