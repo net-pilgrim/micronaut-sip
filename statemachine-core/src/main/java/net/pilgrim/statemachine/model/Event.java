@@ -43,7 +43,7 @@ public class Event {
         if ("name".equalsIgnoreCase(key)) {
             return name;
         }
-        if ("source".equalsIgnoreCase(key)) {
+        if ("source".equalsIgnoreCase(key) || "origin".equalsIgnoreCase(key)) {
             return source;
         }
         if ("timestamp".equalsIgnoreCase(key)) {

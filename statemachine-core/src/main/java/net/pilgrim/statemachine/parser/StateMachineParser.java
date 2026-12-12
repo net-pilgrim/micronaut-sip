@@ -24,20 +24,23 @@ import java.util.function.Function;
  */
 public class StateMachineParser {
 
-    private final DocumentBuilderFactory factory;
     private final Map<String, Function<Element, Action>> customActionParsers = new ConcurrentHashMap<>();
 
     public StateMachineParser() {
-        this.factory = DocumentBuilderFactory.newInstance();
-        this.factory.setNamespaceAware(true);
+    }
+
+    private static DocumentBuilderFactory newSecureDocumentBuilderFactory() {
+        DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+        factory.setNamespaceAware(true);
         try {
-            this.factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-            this.factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
-            this.factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
-            this.factory.setXIncludeAware(false);
-            this.factory.setExpandEntityReferences(false);
+            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            factory.setXIncludeAware(false);
+            factory.setExpandEntityReferences(false);
         } catch (Exception ignored) {
         }
+        return factory;
     }
 
     public void registerActionParser(String tagName, Function<Element, Action> parser) {
@@ -69,7 +72,7 @@ public class StateMachineParser {
 
     public StateMachineDefinition parse(InputSource is) {
         try {
-            DocumentBuilder builder = factory.newDocumentBuilder();
+            DocumentBuilder builder = newSecureDocumentBuilderFactory().newDocumentBuilder();
             Document doc = builder.parse(is);
             Element root = doc.getDocumentElement();
             String rootTag = getLocalName(root).toLowerCase();
@@ -178,22 +181,6 @@ public class StateMachineParser {
             Element childEl = (Element) node;
             if ("transition".equalsIgnoreCase(getLocalName(childEl))) {
                 transitions.add(parseTransition(childEl));
-            }
-        }
-        return transitions;
-    }
-
-    private List<Transition> parseTransitionsFromState(Element stateEl, String stateId) {
-        List<Transition> transitions = new ArrayList<>();
-        NodeList children = stateEl.getChildNodes();
-        for (int i = 0; i < children.getLength(); i++) {
-            Node node = children.item(i);
-            if (node.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element childEl = (Element) node;
-            if ("transition".equalsIgnoreCase(getLocalName(childEl))) {
-                Transition t = parseTransition(childEl);
-                String effectiveState = t.state() != null && !t.state().isBlank() ? t.state() : stateId;
-                transitions.add(new Transition(t.event(), effectiveState, t.target(), t.cond(), t.actions()));
             }
         }
         return transitions;

@@ -27,7 +27,7 @@ public record IfAction(
 
     @Override
     public void execute(StateMachineSession session, Event event) {
-        Map<String, Object> eventScope = event != null ? Map.of("event$", event) : Collections.emptyMap();
+        Map<String, Object> eventScope = session.createEvalScope(event);
         if (ExpressionEvaluator.evaluateCondition(cond, session.getVariables(), eventScope)) {
             for (Action action : thenActions) {
                 action.execute(session, event);

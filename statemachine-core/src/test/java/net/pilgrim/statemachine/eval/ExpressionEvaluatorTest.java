@@ -65,10 +65,53 @@ class ExpressionEvaluatorTest {
         assertFalse(ExpressionEvaluator.evaluateCondition("!true"));
         assertTrue(ExpressionEvaluator.evaluateCondition("!false"));
 
-        // Short-circuit check via variable lookup that would fail if evaluated
-        Map<String, Object> scope = new HashMap<>();
-        assertFalse(ExpressionEvaluator.evaluateCondition("false && missingVar.prop", scope));
-        assertTrue(ExpressionEvaluator.evaluateCondition("true || missingVar.prop", scope));
+        // Short-circuit check via side-effecting PropertyResolver (skipped branches must never execute)
+        java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        ExpressionEvaluator.PropertyResolver spy = (target, prop) -> {
+            calls.incrementAndGet();
+            return "hit";
+        };
+        Map<String, Object> scope = Map.of("obj", Map.of("x", 1), "empty", "", "name", "alice");
+
+        assertEquals(false, ExpressionEvaluator.evaluate("false && obj.x", spy, scope));
+        assertEquals(0, calls.get(), "RHS of false && must not be evaluated");
+        assertEquals(true, ExpressionEvaluator.evaluate("true || obj.x", spy, scope));
+        assertEquals(0, calls.get(), "RHS of true || must not be evaluated");
+        assertEquals("yes", ExpressionEvaluator.evaluate("true ? 'yes' : obj.x", spy, scope));
+        assertEquals(0, calls.get(), "False branch of ternary must not be evaluated");
+        assertEquals("no", ExpressionEvaluator.evaluate("false ? obj.x : 'no'", spy, scope));
+        assertEquals(0, calls.get(), "True branch of ternary must not be evaluated");
+
+        // ECMAScript return values for || and &&
+        assertEquals("default", ExpressionEvaluator.evaluate("empty || 'default'", scope));
+        assertEquals("alice", ExpressionEvaluator.evaluate("name || 'default'", scope));
+        assertEquals("default", ExpressionEvaluator.evaluate("missing || null || 0 || 'default'", scope));
+        assertEquals("alice", ExpressionEvaluator.evaluate("true && name", scope));
+        assertEquals(0, ExpressionEvaluator.evaluate("0 && name", scope));
+        assertEquals("", ExpressionEvaluator.evaluate("empty && name", scope));
+
+        // Strict equality === / !==
+        assertFalse(ExpressionEvaluator.evaluateCondition("1 === '1'"));
+        assertTrue(ExpressionEvaluator.evaluateCondition("1 !== '1'"));
+        assertTrue(ExpressionEvaluator.evaluateCondition("1 === 1.0"));
+        assertFalse(ExpressionEvaluator.evaluateCondition("true === 1"));
+        assertFalse(ExpressionEvaluator.evaluateCondition("false === 0"));
+        assertFalse(ExpressionEvaluator.evaluateCondition("false === ''"));
+        assertFalse(ExpressionEvaluator.evaluateCondition("null === false"));
+        assertTrue(ExpressionEvaluator.evaluateCondition("null === null"));
+        assertTrue(ExpressionEvaluator.evaluateCondition("'abc' === 'abc'"));
+
+        // Trailing garbage / malformed expressions must throw
+        assertThrows(IllegalArgumentException.class, () -> ExpressionEvaluator.evaluate("1 + 2 garbage"));
+        assertThrows(IllegalArgumentException.class, () -> ExpressionEvaluator.evaluate("true )"));
+        assertThrows(IllegalArgumentException.class, () -> ExpressionEvaluator.evaluate("(1 + 2"));
+        assertThrows(IllegalArgumentException.class, () -> ExpressionEvaluator.evaluate("1 +"));
+
+        // SCXML In('stateId') predicate
+        Map<String, Object> stateScope = Map.of(ExpressionEvaluator.ACTIVE_STATE_KEY, "running");
+        assertTrue(ExpressionEvaluator.evaluateCondition("In('running')", stateScope));
+        assertFalse(ExpressionEvaluator.evaluateCondition("In('idle')", stateScope));
+        assertTrue(ExpressionEvaluator.evaluateCondition("In('idle')", Map.of("current_state", "idle")));
     }
 
     @Test
@@ -89,8 +132,8 @@ class ExpressionEvaluatorTest {
         assertFalse(ExpressionEvaluator.isTruthy(0.0));
         assertTrue(ExpressionEvaluator.isTruthy("hello"));
         assertFalse(ExpressionEvaluator.isTruthy(""));
-        assertFalse(ExpressionEvaluator.isTruthy("false"));
-        assertFalse(ExpressionEvaluator.isTruthy("0"));
+        assertTrue(ExpressionEvaluator.isTruthy("false"));
+        assertTrue(ExpressionEvaluator.isTruthy("0"));
         assertTrue(ExpressionEvaluator.isTruthy(new HashMap<>()));
     }
 

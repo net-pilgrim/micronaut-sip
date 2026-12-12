@@ -142,13 +142,21 @@ class OrderWorkflowTest {
             """;
 
         StateMachineDefinition def = parser.parse(xml);
-        StateMachineSession session = new StateMachineSession(def);
+        java.util.concurrent.CountDownLatch terminatedLatch = new java.util.concurrent.CountDownLatch(1);
+        StateMachineSession session = new StateMachineSession("order-timeout-1", def, false);
+        session.addListener(new StateMachineListener() {
+            @Override
+            public void onTerminated() {
+                terminatedLatch.countDown();
+            }
+        });
+        session.start();
 
         session.processEvent(new Event("order.placed"));
         assertEquals("awaiting_payment", session.getCurrentState());
 
-        // Wait for timeout to trigger
-        Thread.sleep(120);
+        // Wait for timeout to trigger deterministically
+        assertTrue(terminatedLatch.await(2, java.util.concurrent.TimeUnit.SECONDS), "Order timeout should terminate session");
 
         assertEquals("cancelled", session.getCurrentState());
         assertTrue(session.isTerminated());

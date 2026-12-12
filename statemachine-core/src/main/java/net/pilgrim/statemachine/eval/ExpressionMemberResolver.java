@@ -104,8 +104,26 @@ final class ExpressionMemberResolver {
             case "parseFloat", "Number" -> toDouble(args.get(0));
             case "String" -> stringify(args.get(0));
             case "Boolean" -> isTruthy(args.get(0));
+            case "In" -> isInState(stringify(args.get(0)));
             default -> null;
         };
+    }
+
+    private boolean isInState(String stateId) {
+        if (stateId == null || stateId.isEmpty() || scopes == null) {
+            return false;
+        }
+        Object active = resolveVariable(ExpressionEvaluator.ACTIVE_STATE_KEY);
+        if (active == null) {
+            active = resolveVariable("current_state");
+        }
+        if (active instanceof String s) {
+            return stateId.equals(s);
+        }
+        if (active instanceof Collection<?> states) {
+            return states.contains(stateId);
+        }
+        return active != null && stateId.equals(active.toString());
     }
 
     Object invokeMethod(Object target, String methodName, List<Object> args) {

@@ -13,7 +13,7 @@ final class ExpressionOperations {
         if (val == null) return false;
         if (val instanceof Boolean b) return b;
         if (val instanceof Number n) return n.doubleValue() != 0.0 && !Double.isNaN(n.doubleValue());
-        if (val instanceof String s) return !s.isEmpty() && !"false".equalsIgnoreCase(s) && !"0".equals(s);
+        if (val instanceof String s) return !s.isEmpty();
         return true;
     }
 
@@ -40,6 +40,25 @@ final class ExpressionOperations {
             return (int) diff;
         }
         return diff;
+    }
+
+    static boolean strictEquals(Object left, Object right) {
+        if (left == null || right == null) return left == right;
+        if (left instanceof Number ln && right instanceof Number rn) {
+            double ld = ln.doubleValue();
+            double rd = rn.doubleValue();
+            return !Double.isNaN(ld) && !Double.isNaN(rd) && ld == rd;
+        }
+        if (left instanceof Boolean && right instanceof Boolean) {
+            return left.equals(right);
+        }
+        if (left instanceof String && right instanceof String) {
+            return left.equals(right);
+        }
+        if (left.getClass() != right.getClass()) {
+            return false;
+        }
+        return Objects.equals(left, right);
     }
 
     static boolean looseEquals(Object left, Object right) {

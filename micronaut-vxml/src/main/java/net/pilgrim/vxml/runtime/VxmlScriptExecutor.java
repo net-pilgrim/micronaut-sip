@@ -1,5 +1,6 @@
 package net.pilgrim.vxml.runtime;
 
+import net.pilgrim.statemachine.runtime.StateMachineSession;
 import net.pilgrim.vxml.eval.VxmlExpressionEvaluator;
 
 import java.util.Map;
@@ -84,7 +85,7 @@ public final class VxmlScriptExecutor {
             return;
         }
 
-        int eqIdx = findAssignmentEquals(stmt);
+        int eqIdx = StateMachineSession.findAssignmentEquals(stmt);
         if (eqIdx > 0) {
             String varName = stmt.substring(0, eqIdx).trim();
             String rhs = stmt.substring(eqIdx + 1).trim();
@@ -114,29 +115,6 @@ public final class VxmlScriptExecutor {
         } else {
             targetScope.put(varName, safeVal);
         }
-    }
-
-    private static int findAssignmentEquals(String stmt) {
-        boolean inSingle = false;
-        boolean inDouble = false;
-        int depth = 0;
-        for (int i = 0; i < stmt.length(); i++) {
-            char c = stmt.charAt(i);
-            if (c == '\'' && !inDouble) inSingle = !inSingle;
-            else if (c == '"' && !inSingle) inDouble = !inDouble;
-            else if (!inSingle && !inDouble) {
-                if (c == '(' || c == '[') depth++;
-                else if (c == ')' || c == ']') depth--;
-                else if (c == '=' && depth == 0) {
-                    char prev = i > 0 ? stmt.charAt(i - 1) : 0;
-                    char next = i + 1 < stmt.length() ? stmt.charAt(i + 1) : 0;
-                    if (prev != '!' && prev != '=' && prev != '<' && prev != '>' && next != '=') {
-                        return i;
-                    }
-                }
-            }
-        }
-        return -1;
     }
 
     private static int findTopLevelOperator(String stmt, String op) {

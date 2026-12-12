@@ -15,7 +15,7 @@ public record VarAction(String name, String expr) implements Action {
     public void execute(StateMachineSession session, Event event) {
         Object val = null;
         if (expr != null && !expr.isBlank()) {
-            val = ExpressionEvaluator.evaluate(expr, session.getVariables(), event != null ? Map.of("event$", event) : Map.of());
+            val = ExpressionEvaluator.evaluate(expr, session.getVariables(), session.createEvalScope(event));
         }
         session.setVariable(name, val);
     }

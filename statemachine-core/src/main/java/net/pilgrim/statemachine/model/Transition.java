@@ -81,8 +81,15 @@ public record Transition(
 
         // 3. Condition match
         if (cond != null && !cond.isBlank()) {
-            Map<String, Object> eventScope = ev != null ? Map.of("event$", ev, "_event", ev) : Collections.emptyMap();
-            return ExpressionEvaluator.evaluateCondition(cond, variables, eventScope);
+            Map<String, Object> evalScope = new java.util.HashMap<>(4);
+            if (currentState != null) {
+                evalScope.put(ExpressionEvaluator.ACTIVE_STATE_KEY, currentState);
+            }
+            if (ev != null) {
+                evalScope.put("event$", ev);
+                evalScope.put("_event", ev);
+            }
+            return ExpressionEvaluator.evaluateCondition(cond, variables, evalScope);
         }
 
         return true;

@@ -15,6 +15,7 @@ import static net.pilgrim.statemachine.eval.ExpressionOperations.*;
  */
 public class ExpressionEvaluator {
 
+    public static final String ACTIVE_STATE_KEY = "__scxml_active_state__";
     private static final int MAX_RECURSION_DEPTH = 128;
 
     @FunctionalInterface
@@ -65,149 +66,190 @@ public class ExpressionEvaluator {
         }
 
         Object parseExpression() {
-            Object result = parseTernary();
+            Object result = parseTernary(true);
             skipWhitespace();
+            if (pos < input.length()) {
+                throw new IllegalArgumentException(
+                        "Unexpected token at position " + pos + " in expression: " + input);
+            }
             return result;
         }
 
-        private Object parseTernary() {
+        private Object parseTernary(boolean eval) {
             if (++depth > MAX_RECURSION_DEPTH) {
                 throw new IllegalArgumentException("Expression exceeds maximum nesting depth of " + MAX_RECURSION_DEPTH);
             }
             try {
-                Object cond = parseLogicalOr();
+                Object cond = parseLogicalOr(eval);
                 skipWhitespace();
                 if (match('?')) {
-                    Object trueVal = parseTernary();
+                    boolean condTruthy = eval && isTruthy(cond);
+                    Object trueVal = parseTernary(condTruthy);
                     skipWhitespace();
                     if (match(':')) {
-                        Object falseVal = parseTernary();
-                        return isTruthy(cond) ? trueVal : falseVal;
+                        boolean takeFalse = eval && !condTruthy;
+                        Object falseVal = parseTernary(takeFalse);
+                        if (!eval) return null;
+                        return condTruthy ? trueVal : falseVal;
                     }
-                    return isTruthy(cond) ? trueVal : null;
+                    return condTruthy ? trueVal : null;
                 }
-                return cond;
+                return eval ? cond : null;
             } finally {
                 depth--;
             }
         }
 
-        private Object parseLogicalOr() {
-            Object left = parseLogicalAnd();
+        private Object parseLogicalOr(boolean eval) {
+            Object left = parseLogicalAnd(eval);
             while (true) {
                 skipWhitespace();
                 if (match("||")) {
-                    Object right = parseLogicalAnd();
-                    left = isTruthy(left) || isTruthy(right);
+                    boolean evalRight = eval && !isTruthy(left);
+                    Object right = parseLogicalAnd(evalRight);
+                    if (evalRight) {
+                        left = right;
+                    }
                 } else {
                     break;
                 }
             }
-            return left;
+            return eval ? left : null;
         }
 
-        private Object parseLogicalAnd() {
-            Object left = parseEquality();
+        private Object parseLogicalAnd(boolean eval) {
+            Object left = parseEquality(eval);
             while (true) {
                 skipWhitespace();
                 if (match("&&")) {
-                    Object right = parseEquality();
-                    left = isTruthy(left) && isTruthy(right);
+                    boolean evalRight = eval && isTruthy(left);
+                    Object right = parseEquality(evalRight);
+                    if (evalRight) {
+                        left = right;
+                    }
                 } else {
                     break;
                 }
             }
-            return left;
+            return eval ? left : null;
         }
 
-        private Object parseEquality() {
-            Object left = parseRelational();
+        private Object parseEquality(boolean eval) {
+            Object left = parseRelational(eval);
             while (true) {
                 skipWhitespace();
-                if (match("===") || match("==")) {
-                    Object right = parseRelational();
-                    left = looseEquals(left, right);
-                } else if (match("!==") || match("!=")) {
-                    Object right = parseRelational();
-                    left = !looseEquals(left, right);
+                if (match("===")) {
+                    Object right = parseRelational(eval);
+                    if (eval) left = strictEquals(left, right);
+                } else if (match("==")) {
+                    Object right = parseRelational(eval);
+                    if (eval) left = looseEquals(left, right);
+                } else if (match("!==")) {
+                    Object right = parseRelational(eval);
+                    if (eval) left = !strictEquals(left, right);
+                } else if (match("!=")) {
+                    Object right = parseRelational(eval);
+                    if (eval) left = !looseEquals(left, right);
                 } else {
                     break;
                 }
             }
-            return left;
+            return eval ? left : null;
         }
 
-        private Object parseRelational() {
-            Object left = parseAdditive();
+        private Object parseRelational(boolean eval) {
+            Object left = parseAdditive(eval);
             while (true) {
                 skipWhitespace();
                 if (match("<=")) {
-                    left = compare(left, parseAdditive()) <= 0;
+                    Object right = parseAdditive(eval);
+                    if (eval) left = compare(left, right) <= 0;
                 } else if (match(">=")) {
-                    left = compare(left, parseAdditive()) >= 0;
+                    Object right = parseAdditive(eval);
+                    if (eval) left = compare(left, right) >= 0;
                 } else if (match('<')) {
-                    left = compare(left, parseAdditive()) < 0;
+                    Object right = parseAdditive(eval);
+                    if (eval) left = compare(left, right) < 0;
                 } else if (match('>')) {
-                    left = compare(left, parseAdditive()) > 0;
+                    Object right = parseAdditive(eval);
+                    if (eval) left = compare(left, right) > 0;
                 } else {
                     break;
                 }
             }
-            return left;
+            return eval ? left : null;
         }
 
-        private Object parseAdditive() {
-            Object left = parseMultiplicative();
+        private Object parseAdditive(boolean eval) {
+            Object left = parseMultiplicative(eval);
             while (true) {
                 skipWhitespace();
                 if (match('+')) {
-                    left = add(left, parseMultiplicative());
+                    Object right = parseMultiplicative(eval);
+                    if (eval) left = add(left, right);
                 } else if (match('-')) {
-                    left = subtract(left, parseMultiplicative());
+                    Object right = parseMultiplicative(eval);
+                    if (eval) left = subtract(left, right);
                 } else {
                     break;
                 }
             }
-            return left;
+            return eval ? left : null;
         }
 
-        private Object parseMultiplicative() {
-            Object left = parseUnary();
+        private Object parseMultiplicative(boolean eval) {
+            Object left = parseUnary(eval);
             while (true) {
                 skipWhitespace();
                 if (match('*')) {
-                    left = toDouble(left) * toDouble(parseUnary());
+                    Object right = parseUnary(eval);
+                    if (eval) left = toDouble(left) * toDouble(right);
                 } else if (match('/')) {
-                    double divisor = toDouble(parseUnary());
-                    left = divisor == 0 ? Double.POSITIVE_INFINITY : toDouble(left) / divisor;
+                    Object right = parseUnary(eval);
+                    if (eval) {
+                        double divisor = toDouble(right);
+                        left = divisor == 0 ? Double.POSITIVE_INFINITY : toDouble(left) / divisor;
+                    }
                 } else if (match('%')) {
-                    left = toDouble(left) % toDouble(parseUnary());
+                    Object right = parseUnary(eval);
+                    if (eval) left = toDouble(left) % toDouble(right);
                 } else {
                     break;
                 }
             }
-            return left;
+            return eval ? left : null;
         }
 
-        private Object parseUnary() {
+        private Object parseUnary(boolean eval) {
             skipWhitespace();
-            if (match('!')) return !isTruthy(parseUnary());
-            if (match('-')) return -toDouble(parseUnary());
-            if (match('+')) return toDouble(parseUnary());
-            return parsePostfix(parsePrimary());
+            if (match('!')) {
+                Object val = parseUnary(eval);
+                return eval ? !isTruthy(val) : null;
+            }
+            if (match('-')) {
+                Object val = parseUnary(eval);
+                return eval ? -toDouble(val) : null;
+            }
+            if (match('+')) {
+                Object val = parseUnary(eval);
+                return eval ? toDouble(val) : null;
+            }
+            return parsePostfix(parsePrimary(eval), eval);
         }
 
-        private Object parsePostfix(Object current) {
+        private Object parsePostfix(Object current, boolean eval) {
             while (true) {
                 skipWhitespace();
                 if (pos >= input.length()) break;
                 char c = input.charAt(pos);
                 if (c == '[') {
                     pos++;
-                    Object index = parseTernary();
+                    Object index = parseTernary(eval);
                     skipWhitespace();
-                    match(']');
-                    current = resolver.resolveIndex(current, index);
+                    if (!match(']')) {
+                        throw new IllegalArgumentException("Expected ']' at position " + pos + " in expression: " + input);
+                    }
+                    if (eval) current = resolver.resolveIndex(current, index);
                 } else if (c == '.') {
                     pos++;
                     skipWhitespace();
@@ -215,47 +257,52 @@ public class ExpressionEvaluator {
                     if (prop.isEmpty()) break;
                     skipWhitespace();
                     if (pos < input.length() && input.charAt(pos) == '(') {
-                        current = resolver.invokeMethod(current, prop, parseArgumentList());
+                        List<Object> args = parseArgumentList(eval);
+                        if (eval) current = resolver.invokeMethod(current, prop, args);
                     } else {
-                        current = resolver.resolveProperty(current, prop);
+                        if (eval) current = resolver.resolveProperty(current, prop);
                     }
                 } else {
                     break;
                 }
             }
-            return current;
+            return eval ? current : null;
         }
 
-        private Object parsePrimary() {
+        private Object parsePrimary(boolean eval) {
             skipWhitespace();
-            if (pos >= input.length()) return null;
+            if (pos >= input.length()) {
+                throw new IllegalArgumentException("Unexpected end of expression: " + input);
+            }
             char c = input.charAt(pos);
 
             if (c == '(') {
                 pos++;
-                Object result = parseTernary();
+                Object result = parseTernary(eval);
                 skipWhitespace();
-                match(')');
+                if (!match(')')) {
+                    throw new IllegalArgumentException("Expected ')' at position " + pos + " in expression: " + input);
+                }
                 return result;
             }
-            if (c == '[') return parseArrayLiteral();
+            if (c == '[') return parseArrayLiteral(eval);
             if (c == '\'' || c == '"') return parseStringLiteral(c);
             if (Character.isDigit(c) || (c == '.' && pos + 1 < input.length() && Character.isDigit(input.charAt(pos + 1)))) {
                 return parseNumberLiteral();
             }
-            if (Character.isJavaIdentifierStart(c)) return parseIdentifier();
+            if (Character.isJavaIdentifierStart(c)) return parseIdentifier(eval);
 
-            pos++;
-            return null;
+            throw new IllegalArgumentException("Unexpected token '" + c + "' at position " + pos + " in expression: " + input);
         }
 
-        private List<Object> parseArrayLiteral() {
+        private List<Object> parseArrayLiteral(boolean eval) {
             pos++;
             List<Object> list = new ArrayList<>();
             skipWhitespace();
             if (match(']')) return list;
             while (pos < input.length()) {
-                list.add(parseTernary());
+                Object elem = parseTernary(eval);
+                if (eval) list.add(elem);
                 skipWhitespace();
                 if (match(',')) {
                     skipWhitespace();
@@ -264,25 +311,30 @@ public class ExpressionEvaluator {
                         break;
                     }
                 } else {
-                    match(']');
+                    if (!match(']')) {
+                        throw new IllegalArgumentException("Expected ']' at position " + pos + " in expression: " + input);
+                    }
                     break;
                 }
             }
             return list;
         }
 
-        private List<Object> parseArgumentList() {
+        private List<Object> parseArgumentList(boolean eval) {
             pos++;
             List<Object> args = new ArrayList<>();
             skipWhitespace();
             if (match(')')) return args;
             while (pos < input.length()) {
-                args.add(parseTernary());
+                Object arg = parseTernary(eval);
+                if (eval) args.add(arg);
                 skipWhitespace();
                 if (match(',')) {
                     skipWhitespace();
                 } else {
-                    match(')');
+                    if (!match(')')) {
+                        throw new IllegalArgumentException("Expected ')' at position " + pos + " in expression: " + input);
+                    }
                     break;
                 }
             }
@@ -338,7 +390,7 @@ public class ExpressionEvaluator {
             }
         }
 
-        private Object parseIdentifier() {
+        private Object parseIdentifier(boolean eval) {
             int start = pos;
             while (pos < input.length()) {
                 char ch = input.charAt(pos);
@@ -352,17 +404,18 @@ public class ExpressionEvaluator {
                 String ctor = readSimpleIdentifier();
                 skipWhitespace();
                 if ("Array".equals(ctor) && pos < input.length() && input.charAt(pos) == '(') {
-                    return parseArgumentList();
+                    return parseArgumentList(eval);
                 }
                 return null;
             }
-            if ("true".equalsIgnoreCase(ident)) return true;
-            if ("false".equalsIgnoreCase(ident)) return false;
+            if ("true".equalsIgnoreCase(ident)) return eval ? true : null;
+            if ("false".equalsIgnoreCase(ident)) return eval ? false : null;
             if ("null".equalsIgnoreCase(ident) || "undefined".equalsIgnoreCase(ident)) return null;
 
             skipWhitespace();
             if (pos < input.length() && input.charAt(pos) == '(') {
-                List<Object> args = parseArgumentList();
+                List<Object> args = parseArgumentList(eval);
+                if (!eval) return null;
                 int lastDot = ident.lastIndexOf('.');
                 if (lastDot > 0) {
                     Object target = resolver.resolveVariable(ident.substring(0, lastDot));
@@ -370,7 +423,7 @@ public class ExpressionEvaluator {
                 }
                 return resolver.invokeGlobalFunction(ident, args);
             }
-            return resolver.resolveVariable(ident);
+            return eval ? resolver.resolveVariable(ident) : null;
         }
 
         private void skipWhitespace() {

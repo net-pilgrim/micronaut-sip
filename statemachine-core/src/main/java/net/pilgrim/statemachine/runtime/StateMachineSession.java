@@ -22,8 +22,13 @@ public class StateMachineSession {
 
     private static final Logger LOG = LoggerFactory.getLogger(StateMachineSession.class);
 
-    private static final ScheduledExecutorService SCHEDULER = Executors.newScheduledThreadPool(
-            Math.max(2, Runtime.getRuntime().availableProcessors()),
+    private static final ScheduledExecutorService TIMER_SCHEDULER = Executors.newSingleThreadScheduledExecutor(r -> {
+        Thread t = new Thread(r, "statemachine-timer");
+        t.setDaemon(true);
+        return t;
+    });
+
+    private static final ExecutorService VIRTUAL_EXECUTOR = Executors.newThreadPerTaskExecutor(
             Thread.ofVirtual().name("statemachine-v-", 0).factory()
     );
 
@@ -41,6 +46,7 @@ public class StateMachineSession {
     private final Queue<Event> eventQueue = new ConcurrentLinkedQueue<>();
     private final Object processLock = new Object();
     private boolean isProcessing = false;
+    private boolean inTargetlessTransition = false;
 
     public StateMachineSession(StateMachineDefinition definition) {
         this(UUID.randomUUID().toString(), definition, true);
@@ -140,9 +146,30 @@ public class StateMachineSession {
         } else {
             variables.put(name, value);
         }
-        if (stateVariable.equals(name) && value != null) {
+        if (stateVariable.equals(name) && value != null && !inTargetlessTransition) {
             setCurrentState(value.toString());
         }
+    }
+
+    /**
+     * Builds the overlay evaluation scope binding {@code event$}, {@code _event},
+     * and the active state for SCXML {@code In('stateId')} predicates.
+     */
+    public Map<String, Object> createEvalScope(Event event) {
+        Map<String, Object> scope = new HashMap<>(4);
+        String active = getCurrentState();
+        if (active != null) {
+            scope.put(ExpressionEvaluator.ACTIVE_STATE_KEY, active);
+        }
+        if (event != null) {
+            scope.put("event$", event);
+            scope.put("_event", event);
+        }
+        return scope;
+    }
+
+    public int getScheduledTaskCount() {
+        return scheduledTasks.size();
     }
 
     public void addListener(StateMachineListener listener) {
@@ -232,6 +259,7 @@ public class StateMachineSession {
     private boolean dispatchEvent(Event event) {
         String activeState = getCurrentState();
         variables.put("event$", event);
+        variables.put("_event", event);
 
         try {
             for (Transition transition : definition.transitions()) {
@@ -244,6 +272,7 @@ public class StateMachineSession {
             return false;
         } finally {
             variables.remove("event$");
+            variables.remove("_event");
         }
     }
 
@@ -280,19 +309,26 @@ public class StateMachineSession {
             }
             enterState(explicitTarget, event);
         } else {
-            transition.execute(this, event);
-            if (terminated.get()) {
-                return;
+            inTargetlessTransition = true;
+            try {
+                transition.execute(this, event);
+            } finally {
+                inTargetlessTransition = false;
             }
             Object updatedState = variables.get(stateVariable);
-            if (updatedState != null && !updatedState.toString().equals(currentState)) {
-                String old = this.currentState;
-                this.currentState = updatedState.toString();
-                LOG.debug("Session {}: state transitioned from '{}' to '{}'", sessionId, old, currentState);
-                for (StateMachineListener l : listeners) {
-                    l.onStateChanged(old, currentState, event);
+            String newState = updatedState != null ? updatedState.toString() : null;
+            if (newState != null && !newState.equals(activeState)) {
+                if (!terminated.get()) {
+                    exitState(activeState, event);
                 }
-                enterState(this.currentState, event);
+                this.currentState = newState;
+                LOG.debug("Session {}: state transitioned from '{}' to '{}'", sessionId, activeState, newState);
+                for (StateMachineListener l : listeners) {
+                    l.onStateChanged(activeState, newState, event);
+                }
+                if (!terminated.get()) {
+                    enterState(newState, event);
+                }
             }
         }
     }
@@ -384,11 +420,30 @@ public class StateMachineSession {
             processEvent(ev);
         } else {
             String sid = sendId != null ? resolveString(sendId, currentEvent) : UUID.randomUUID().toString();
-            ScheduledFuture<?> future = SCHEDULER.schedule(() -> {
-                scheduledTasks.remove(sid);
-                processEvent(ev);
+            ScheduledFuture<?>[] holder = new ScheduledFuture<?>[1];
+            AtomicBoolean completed = new AtomicBoolean(false);
+            ScheduledFuture<?> future = TIMER_SCHEDULER.schedule(() -> {
+                completed.set(true);
+                ScheduledFuture<?> self = holder[0];
+                if (self != null) {
+                    scheduledTasks.remove(sid, self);
+                }
+                VIRTUAL_EXECUTOR.execute(() -> processEvent(ev));
             }, waitTime.toMillis(), TimeUnit.MILLISECONDS);
-            scheduledTasks.put(sid, future);
+            holder[0] = future;
+            if (!completed.get() && !terminated.get()) {
+                ScheduledFuture<?> previous = scheduledTasks.put(sid, future);
+                if (previous != null) {
+                    previous.cancel(false);
+                }
+                if (completed.get() || terminated.get()) {
+                    if (scheduledTasks.remove(sid, future) && terminated.get()) {
+                        future.cancel(false);
+                    }
+                }
+            } else if (terminated.get()) {
+                future.cancel(false);
+            }
         }
     }
 
@@ -404,7 +459,7 @@ public class StateMachineSession {
 
     public void executeScript(String script, Event event) {
         if (script == null || script.isBlank()) return;
-        Map<String, Object> eventScope = event != null ? Map.of("event$", event) : Collections.emptyMap();
+        Map<String, Object> evalScope = createEvalScope(event);
         String[] lines = script.split("[;\\n]+");
         for (String line : lines) {
             String trimmed = line.trim();
@@ -416,21 +471,22 @@ public class StateMachineSession {
                     varName = varName.substring(varName.indexOf(' ') + 1).trim();
                 }
                 String expr = trimmed.substring(eq + 1).trim();
-                Object val = ExpressionEvaluator.evaluate(expr, variables, eventScope);
+                Object val = ExpressionEvaluator.evaluate(expr, variables, evalScope);
                 setVariable(varName, val);
             } else {
-                ExpressionEvaluator.evaluate(trimmed, variables, eventScope);
+                ExpressionEvaluator.evaluate(trimmed, variables, evalScope);
             }
         }
     }
 
     /**
-     * Finds a top-level single '=' assignment operator outside string literals,
+     * Finds a top-level single '=' assignment operator outside string literals and parentheses/brackets,
      * ignoring comparison operators (==, ===, !=, !==, <=, >=).
      */
     public static int findAssignmentEquals(String statement) {
         boolean inSingle = false;
         boolean inDouble = false;
+        int depth = 0;
         for (int i = 0; i < statement.length(); i++) {
             char c = statement.charAt(i);
             if (c == '\\' && (inSingle || inDouble)) {
@@ -441,11 +497,17 @@ public class StateMachineSession {
                 inSingle = !inSingle;
             } else if (c == '"' && !inSingle) {
                 inDouble = !inDouble;
-            } else if (c == '=' && !inSingle && !inDouble) {
-                char prev = i > 0 ? statement.charAt(i - 1) : 0;
-                char next = i + 1 < statement.length() ? statement.charAt(i + 1) : 0;
-                if (prev != '=' && prev != '!' && prev != '<' && prev != '>' && next != '=') {
-                    return i;
+            } else if (!inSingle && !inDouble) {
+                if (c == '(' || c == '[') {
+                    depth++;
+                } else if (c == ')' || c == ']') {
+                    depth--;
+                } else if (c == '=' && depth == 0) {
+                    char prev = i > 0 ? statement.charAt(i - 1) : 0;
+                    char next = i + 1 < statement.length() ? statement.charAt(i + 1) : 0;
+                    if (prev != '=' && prev != '!' && prev != '<' && prev != '>' && next != '=') {
+                        return i;
+                    }
                 }
             }
         }
@@ -461,9 +523,12 @@ public class StateMachineSession {
         if (s.matches("(?i)\\d+(?:\\.\\d+)?(?:ms|s|m)")) {
             return s;
         }
-        Map<String, Object> eventScope = currentEvent != null ? Map.of("event$", currentEvent) : Collections.emptyMap();
-        Object eval = ExpressionEvaluator.evaluate(s, variables, eventScope);
-        return eval != null ? eval.toString() : s;
+        try {
+            Object eval = ExpressionEvaluator.evaluate(s, variables, createEvalScope(currentEvent));
+            return eval != null ? eval.toString() : s;
+        } catch (IllegalArgumentException e) {
+            return s;
+        }
     }
 
     public static Duration parseDuration(String s) {
