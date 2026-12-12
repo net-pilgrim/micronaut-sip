@@ -1,12 +1,14 @@
 package net.pilgrim.sip.rtp.media;
 
 import net.pilgrim.sip.rtp.RtpPacket;
+import net.pilgrim.sip.rtp.codec.RtpCodec;
 import net.pilgrim.sip.rtp.config.RtpConfiguration;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import reactor.test.StepVerifier;
 
+import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -15,7 +17,10 @@ import java.util.List;
 import java.util.Set;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class RtpMediaManagerTest {
@@ -105,6 +110,41 @@ class RtpMediaManagerTest {
         for (int i = 50; i < count; i++) {
             mediaManager.terminateSession("call-" + i);
         }
+        assertEquals(0, mediaManager.getActiveSessionCount());
+    }
+
+    @Test
+    void closingSessionDirectlyAllowsRecreatingSameCallId() throws Exception {
+        String callId = "call-recreate-1";
+        RtpMediaSession first = mediaManager.createSession(callId);
+        first.close();
+
+        assertEquals(0, mediaManager.getActiveSessionCount());
+        assertTrue(mediaManager.findSession(callId).isEmpty());
+
+        RtpMediaSession second = mediaManager.createSession(callId);
+        assertNotSame(first, second);
+        assertFalse(second.isClosed());
+        assertEquals(1, mediaManager.getActiveSessionCount());
+    }
+
+    @Test
+    void failedSessionConstructionReleasesPortsWithoutLeakingChannel() {
+        RtpCodec failingCodec = new RtpCodec() {
+            @Override public String name() { return "FAIL"; }
+            @Override public int payloadType() { return 0; }
+            @Override public int clockRate() { return 8000; }
+            @Override public byte[] encodePcm16Le(byte[] pcm16Le) { return pcm16Le; }
+            @Override public byte[] decodeToPcm16Le(byte[] payload) { return payload; }
+            @Override
+            public RtpCodec newInstance() {
+                throw new IllegalStateException("codec init failure");
+            }
+        };
+
+        int availableBefore = mediaManager.getPortManager().getAvailablePortCount();
+        assertThrows(IOException.class, () -> mediaManager.createSession("call-fail", null, failingCodec));
+        assertEquals(availableBefore, mediaManager.getPortManager().getAvailablePortCount());
         assertEquals(0, mediaManager.getActiveSessionCount());
     }
 }

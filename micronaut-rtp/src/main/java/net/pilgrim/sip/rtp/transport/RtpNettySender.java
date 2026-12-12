@@ -64,6 +64,9 @@ public final class RtpNettySender implements Closeable {
             this.channel = future.channel();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            if (ownsWorkerGroup) {
+                workerGroup.shutdownGracefully(0, 50, TimeUnit.MILLISECONDS);
+            }
             throw new IOException("Interrupted while binding RTP sender", e);
         } catch (Exception e) {
             if (ownsWorkerGroup) {

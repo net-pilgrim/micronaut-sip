@@ -17,10 +17,7 @@ import reactor.core.publisher.Sinks;
 import java.io.Closeable;
 import java.io.IOException;
 import java.net.InetSocketAddress;
-import java.time.Duration;
 import java.util.Objects;
-import java.util.concurrent.BlockingQueue;
-import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 
@@ -34,7 +31,6 @@ public final class RtpNettyReceiver implements Closeable {
     private final EventLoopGroup workerGroup;
     private final boolean ownsWorkerGroup;
     private final Sinks.Many<RtpInboundPacket> packetSink;
-    private final BlockingQueue<RtpPacket> testQueue = new LinkedBlockingQueue<>();
     private final AtomicBoolean closed = new AtomicBoolean(false);
     private volatile InetSocketAddress latchedRemoteAddress;
 
@@ -64,7 +60,6 @@ public final class RtpNettyReceiver implements Closeable {
                             protected void channelRead0(ChannelHandlerContext ctx, RtpInboundPacket msg) {
                                 latchedRemoteAddress = msg.senderAddress();
                                 packetSink.tryEmitNext(msg);
-                                testQueue.offer(msg.packet());
                             }
                         });
                     }
@@ -75,6 +70,9 @@ public final class RtpNettyReceiver implements Closeable {
             this.channel = future.channel();
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            if (ownsWorkerGroup) {
+                workerGroup.shutdownGracefully(0, 50, TimeUnit.MILLISECONDS);
+            }
             throw new IOException("Interrupted while binding RTP receiver to " + bindAddress, e);
         } catch (Exception e) {
             if (ownsWorkerGroup) {
@@ -115,13 +113,6 @@ public final class RtpNettyReceiver implements Closeable {
      */
     public Flux<RtpPacket> incomingRtpPackets() {
         return packetSink.asFlux().map(RtpInboundPacket::packet);
-    }
-
-    /**
-     * Convenience method for synchronous polling (e.g. tests).
-     */
-    public RtpPacket receiveNext(Duration timeout) throws InterruptedException {
-        return testQueue.poll(timeout.toMillis(), TimeUnit.MILLISECONDS);
     }
 
     @Override

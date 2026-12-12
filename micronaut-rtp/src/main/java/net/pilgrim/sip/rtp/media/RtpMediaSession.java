@@ -38,6 +38,7 @@ public final class RtpMediaSession implements Closeable {
     private final MediaPortManager portManager;
     private final Sinks.Many<RtpInboundPacket> incomingSink;
     private final RtpPacketizer packetizer;
+    private final Consumer<RtpMediaSession> onClose;
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
     private volatile InetSocketAddress remoteAddress;
@@ -67,6 +68,17 @@ public final class RtpMediaSession implements Closeable {
                            Sinks.Many<RtpInboundPacket> incomingSink,
                            RtpCodec initialCodec,
                            InetSocketAddress initialRemoteAddress) {
+        this(callId, localPort, channel, portManager, incomingSink, initialCodec, initialRemoteAddress, null);
+    }
+
+    RtpMediaSession(String callId,
+                    int localPort,
+                    Channel channel,
+                    MediaPortManager portManager,
+                    Sinks.Many<RtpInboundPacket> incomingSink,
+                    RtpCodec initialCodec,
+                    InetSocketAddress initialRemoteAddress,
+                    Consumer<RtpMediaSession> onClose) {
         this.callId = Objects.requireNonNull(callId, "callId");
         this.localPort = localPort;
         this.channel = Objects.requireNonNull(channel, "channel");
@@ -75,6 +87,7 @@ public final class RtpMediaSession implements Closeable {
         this.codec = initialCodec != null ? initialCodec.newInstance() : new G711UlawCodec();
         this.remoteAddress = initialRemoteAddress;
         this.packetizer = new RtpPacketizer(codec.payloadType(), codec.clockRate());
+        this.onClose = onClose;
         this.rfc4733Handler.addListener(this::notifyDtmfListeners);
         this.inbandDtmfDetector.addListener(this::notifyDtmfListeners);
     }
@@ -474,6 +487,9 @@ public final class RtpMediaSession implements Closeable {
     @Override
     public void close() {
         if (closed.compareAndSet(false, true)) {
+            if (onClose != null) {
+                onClose.accept(this);
+            }
             stopAudio();
             stopRecording();
             incomingSink.tryEmitComplete();

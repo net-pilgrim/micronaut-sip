@@ -105,14 +105,17 @@ public class RtpMediaManager implements Closeable {
 
         // Return existing session if already created for this callId
         RtpMediaSession existing = sessions.get(callId);
-        if (existing != null && !existing.isClosed()) {
-            if (remoteAddress != null) {
-                existing.setRemoteAddress(remoteAddress);
+        if (existing != null) {
+            if (!existing.isClosed()) {
+                if (remoteAddress != null) {
+                    existing.setRemoteAddress(remoteAddress);
+                }
+                if (codec != null) {
+                    existing.setCodec(codec);
+                }
+                return existing;
             }
-            if (codec != null) {
-                existing.setCodec(codec);
-            }
-            return existing;
+            sessions.remove(callId, existing);
         }
 
         int maxAttempts = 10;
@@ -145,19 +148,21 @@ public class RtpMediaManager implements Closeable {
                         }
                     });
 
+            Channel boundChannel = null;
             try {
                 InetAddress bindAddr = InetAddress.getByName(configuration.getBindAddress());
                 ChannelFuture future = bootstrap.bind(new InetSocketAddress(bindAddr, localPort)).sync();
-                Channel channel = future.channel();
+                boundChannel = future.channel();
 
                 RtpMediaSession session = new RtpMediaSession(
                         callId,
                         localPort,
-                        channel,
+                        boundChannel,
                         portManager,
                         incomingSink,
                         codec,
-                        remoteAddress
+                        remoteAddress,
+                        s -> sessions.remove(callId, s)
                 );
                 for (Consumer<RtpMediaSession> initializer : sessionInitializers) {
                     try {
@@ -170,6 +175,9 @@ public class RtpMediaManager implements Closeable {
                     portManager.releasePort(p);
                 }
                 RtpMediaSession existingSession = sessions.putIfAbsent(callId, session);
+                if (existingSession != null && existingSession.isClosed() && sessions.replace(callId, existingSession, session)) {
+                    return session;
+                }
                 if (existingSession != null) {
                     session.close();
                     return existingSession;
@@ -177,12 +185,18 @@ public class RtpMediaManager implements Closeable {
                 return session;
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
+                if (boundChannel != null) {
+                    boundChannel.close();
+                }
                 portManager.releasePort(localPort);
                 for (int p : failedPorts) {
                     portManager.releasePort(p);
                 }
                 throw new IOException("Interrupted while binding RTP port " + localPort + " for Call-ID: " + callId, e);
             } catch (Exception e) {
+                if (boundChannel != null) {
+                    boundChannel.close();
+                }
                 failedPorts.add(localPort);
                 attempts++;
                 if (attempts >= maxAttempts) {

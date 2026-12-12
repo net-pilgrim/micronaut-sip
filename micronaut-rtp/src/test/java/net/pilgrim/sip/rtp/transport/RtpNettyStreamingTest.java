@@ -27,14 +27,17 @@ class RtpNettyStreamingTest {
             RtpPacketizer packetizer = new RtpPacketizer(0, 8000, 100, 16000);
             try (RtpNettySender sender = new RtpNettySender(target, packetizer)) {
                 byte[] pcm16 = new byte[320]; // 160 samples (20ms) of silence
-                sender.sendPcm16LeFrame(pcm16, new G711UlawCodec(), true).block(Duration.ofSeconds(2));
-
-                RtpPacket received = receiver.receiveNext(Duration.ofSeconds(2));
-                assertNotNull(received, "Should receive packet via Netty");
-                assertEquals(0, received.getPayloadType());
-                assertEquals(100, received.getSequenceNumber());
-                assertEquals(16000L, received.getTimestamp());
-                assertEquals(160, received.getPayload().length);
+                StepVerifier.create(receiver.incomingRtpPackets().take(1))
+                        .then(() -> sender.sendPcm16LeFrame(pcm16, new G711UlawCodec(), true).block(Duration.ofSeconds(2)))
+                        .assertNext(received -> {
+                            assertNotNull(received, "Should receive packet via Netty");
+                            assertEquals(0, received.getPayloadType());
+                            assertEquals(100, received.getSequenceNumber());
+                            assertEquals(16000L, received.getTimestamp());
+                            assertEquals(160, received.getPayload().length);
+                        })
+                        .expectComplete()
+                        .verify(Duration.ofSeconds(2));
             }
         }
     }
