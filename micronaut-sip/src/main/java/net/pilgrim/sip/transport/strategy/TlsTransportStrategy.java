@@ -21,6 +21,7 @@ public class TlsTransportStrategy extends AbstractStreamTransportStrategy {
 
     private SslContext serverSslContext;
     private SslContext outboundClientSslContext;
+    private volatile boolean trustAll;
 
     @Override
     public SipTransport getTransport() {
@@ -51,6 +52,7 @@ public class TlsTransportStrategy extends AbstractStreamTransportStrategy {
     public synchronized void startServer(ServerTransportContext context) throws InterruptedException {
         this.serverSslContext = SipSslContextFactory.createServerSslContext(context.configuration());
         this.outboundClientSslContext = SipSslContextFactory.createClientSslContext(context.configuration());
+        this.trustAll = context.configuration().isTrustAll();
         super.startServer(context);
     }
 
@@ -71,16 +73,17 @@ public class TlsTransportStrategy extends AbstractStreamTransportStrategy {
     @Override
     protected void configureOutboundChannel(SocketChannel ch, InetSocketAddress destination) {
         if (outboundClientSslContext != null && destination != null) {
-            ch.pipeline().addLast("ssl", outboundClientSslContext.newHandler(
-                    ch.alloc(), destination.getHostString(), destination.getPort()));
+            ch.pipeline().addLast("ssl", SipSslContextFactory.newClientSslHandler(
+                    outboundClientSslContext, ch.alloc(), destination.getHostString(), destination.getPort(), trustAll));
         }
     }
 
     @Override
     protected void configureOutboundClientChannel(SocketChannel ch, ClientTransportContext context, InetSocketAddress destination) {
         if (context.clientSslContext() != null && destination != null) {
-            ch.pipeline().addLast("ssl", context.clientSslContext().newHandler(
-                    ch.alloc(), destination.getHostString(), destination.getPort()));
+            boolean clientTrustAll = context.configuration() != null && context.configuration().isTrustAll();
+            ch.pipeline().addLast("ssl", SipSslContextFactory.newClientSslHandler(
+                    context.clientSslContext(), ch.alloc(), destination.getHostString(), destination.getPort(), clientTrustAll));
         }
     }
 
@@ -92,8 +95,9 @@ public class TlsTransportStrategy extends AbstractStreamTransportStrategy {
             @Override
             protected void initChannel(SocketChannel ch) {
                 if (context.clientSslContext() != null && destination != null) {
-                    ch.pipeline().addLast("ssl", context.clientSslContext().newHandler(
-                            ch.alloc(), destination.getHostString(), destination.getPort()));
+                    boolean clientTrustAll = context.configuration() != null && context.configuration().isTrustAll();
+                    ch.pipeline().addLast("ssl", SipSslContextFactory.newClientSslHandler(
+                            context.clientSslContext(), ch.alloc(), destination.getHostString(), destination.getPort(), clientTrustAll));
                 }
                 ch.pipeline().addLast("streamDecoder", new SipStreamFrameDecoder(context.parser(), SipTransport.TLS));
                 ch.pipeline().addLast("streamEncoder", new SipStreamEncoder(context.encoder()));

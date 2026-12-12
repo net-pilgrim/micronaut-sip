@@ -1,9 +1,11 @@
 package net.pilgrim.sip.security;
 
 import io.micronaut.core.io.ResourceResolver;
+import io.netty.buffer.ByteBufAllocator;
 import io.netty.handler.ssl.ClientAuth;
 import io.netty.handler.ssl.SslContext;
 import io.netty.handler.ssl.SslContextBuilder;
+import io.netty.handler.ssl.SslHandler;
 import io.netty.handler.ssl.util.InsecureTrustManagerFactory;
 import io.netty.handler.ssl.util.SelfSignedCertificate;
 import net.pilgrim.sip.config.SipServerConfiguration;
@@ -11,6 +13,8 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import javax.net.ssl.KeyManagerFactory;
+import javax.net.ssl.SSLEngine;
+import javax.net.ssl.SSLParameters;
 import javax.net.ssl.TrustManagerFactory;
 import java.io.File;
 import java.io.FileInputStream;
@@ -23,6 +27,7 @@ import java.security.KeyStore;
 public final class SipSslContextFactory {
 
     private static final Logger LOG = LoggerFactory.getLogger(SipSslContextFactory.class);
+    private static final String[] SUPPORTED_TLS_PROTOCOLS = {"TLSv1.3", "TLSv1.2"};
 
     private SipSslContextFactory() {}
 
@@ -44,11 +49,16 @@ public final class SipSslContextFactory {
                 char[] password = config.getKeyStorePassword() != null ? config.getKeyStorePassword().toCharArray() : new char[0];
                 kmf.init(keyStore, password);
                 builder = SslContextBuilder.forServer(kmf);
-            } else {
-                LOG.info("No TLS keyStorePath configured; generating ephemeral SelfSignedCertificate for SIP TLS server.");
+            } else if (config.isAllowSelfSigned()) {
+                LOG.warn("No TLS keyStorePath configured; generating ephemeral SelfSignedCertificate because allowSelfSigned=true (for dev/test only).");
                 SelfSignedCertificate ssc = new SelfSignedCertificate("localhost");
                 builder = SslContextBuilder.forServer(ssc.certificate(), ssc.privateKey());
+            } else {
+                throw new IllegalStateException(
+                        "TLS enabled without keyStorePath; configure sip.server.key-store-path or explicitly opt in with sip.server.tls.allow-self-signed=true");
             }
+
+            builder.protocols(SUPPORTED_TLS_PROTOCOLS);
 
             if (config.isClientAuth()) {
                 builder.clientAuth(ClientAuth.REQUIRE);
@@ -70,6 +80,8 @@ public final class SipSslContextFactory {
             }
 
             return builder.build();
+        } catch (IllegalStateException e) {
+            throw e;
         } catch (Exception e) {
             throw new RuntimeException("Failed to initialize SIP server SSL context: " + e.getMessage(), e);
         }
@@ -80,7 +92,8 @@ public final class SipSslContextFactory {
      */
     public static SslContext createClientSslContext(SipServerConfiguration config) {
         try {
-            SslContextBuilder builder = SslContextBuilder.forClient();
+            SslContextBuilder builder = SslContextBuilder.forClient()
+                    .protocols(SUPPORTED_TLS_PROTOCOLS);
 
             if (config != null && config.isTrustAll()) {
                 builder.trustManager(InsecureTrustManagerFactory.INSTANCE);
@@ -111,6 +124,24 @@ public final class SipSslContextFactory {
         } catch (Exception e) {
             throw new RuntimeException("Failed to initialize SIP client SSL context: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Creates a client {@link SslHandler} with SNI and endpoint hostname verification enabled unless {@code trustAll} is true.
+     */
+    public static SslHandler newClientSslHandler(SslContext sslContext,
+                                                 ByteBufAllocator alloc,
+                                                 String host,
+                                                 int port,
+                                                 boolean trustAll) {
+        SslHandler handler = sslContext.newHandler(alloc, host, port);
+        if (!trustAll) {
+            SSLEngine engine = handler.engine();
+            SSLParameters params = engine.getSSLParameters();
+            params.setEndpointIdentificationAlgorithm("HTTPS");
+            engine.setSSLParameters(params);
+        }
+        return handler;
     }
 
     private static KeyStore loadKeyStore(String path, String password, String type) throws Exception {

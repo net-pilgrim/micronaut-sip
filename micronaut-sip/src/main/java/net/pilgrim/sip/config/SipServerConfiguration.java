@@ -29,6 +29,7 @@ public class SipServerConfiguration {
     private String trustStoreType = "PKCS12";
     private boolean clientAuth = false;
     private boolean trustAll = false;
+    private boolean allowSelfSigned = false;
     private String serverName = "Micronaut-SIP/1.0";
     private long requestTimeoutMs = 5000;
     private long sessionTtlMs = 1800000; // 30 minutes default
@@ -308,6 +309,19 @@ public class SipServerConfiguration {
 
     public void setTrustAll(boolean trustAll) {
         this.trustAll = trustAll;
+    }
+
+    public boolean isAllowSelfSigned() {
+        return allowSelfSigned;
+    }
+
+    public void setAllowSelfSigned(boolean allowSelfSigned) {
+        this.allowSelfSigned = allowSelfSigned;
+    }
+
+    @Property(name = "sip.server.tls.allow-self-signed")
+    public void setTlsNestedAllowSelfSigned(boolean allowSelfSigned) {
+        this.allowSelfSigned = allowSelfSigned;
     }
 
     public String getServerName() {
