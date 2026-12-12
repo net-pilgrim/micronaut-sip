@@ -14,11 +14,7 @@ dependencies {
     annotationProcessor("io.micronaut:micronaut-inject-java")
 
     api(project(":statemachine-core"))
-    api(project(":micronaut-sip"))
-    api(project(":micronaut-rtp"))
-    api(project(":micronaut-sdp"))
     api(project(":micronaut-vxml"))
-    api(project(":micronaut-msml"))
 
     api("io.projectreactor:reactor-core")
     api("org.slf4j:slf4j-api")

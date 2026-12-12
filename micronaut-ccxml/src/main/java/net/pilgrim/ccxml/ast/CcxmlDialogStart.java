@@ -32,9 +32,22 @@ public record CcxmlDialogStart(
 
     @Override
     public void execute(CcxmlSession session, CcxmlEvent event) {
-        Map<String, Object> eventScope = Map.of("event$", event);
-        Object resolvedSrc = CcxmlExpressionEvaluator.evaluate(src, session.getVariables(), eventScope);
-        String finalSrc = resolvedSrc != null ? resolvedSrc.toString() : src;
+        Map<String, Object> eventScope = event != null ? Map.of("event$", event) : Collections.emptyMap();
+        String finalSrc = null;
+        if (src != null && !src.isBlank()) {
+            Object resolvedSrc = CcxmlExpressionEvaluator.evaluate(src, session.getVariables(), eventScope);
+            finalSrc = resolvedSrc != null ? resolvedSrc.toString() : src;
+        }
+
+        String preparedDialogId = null;
+        if (dialogid != null && !dialogid.isBlank()) {
+            Object resolvedDlg = CcxmlExpressionEvaluator.evaluate(dialogid, session.getVariables(), eventScope);
+            if (resolvedDlg != null && !resolvedDlg.toString().isBlank()) {
+                preparedDialogId = resolvedDlg.toString();
+            } else if (finalSrc == null) {
+                preparedDialogId = dialogid;
+            }
+        }
 
         String finalConnId = null;
         if (connectionid != null && !connectionid.isBlank()) {
@@ -52,6 +65,6 @@ public record CcxmlDialogStart(
             finalConfId = event.getConferenceId();
         }
 
-        session.startDialog(finalSrc, type, dialogid, finalConnId, finalConfId, namelist, parameters);
+        session.startDialog(preparedDialogId, finalSrc, type, dialogid, finalConnId, finalConfId, namelist, parameters);
     }
 }

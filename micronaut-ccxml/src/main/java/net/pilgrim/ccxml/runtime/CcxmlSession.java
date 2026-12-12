@@ -3,13 +3,19 @@ package net.pilgrim.ccxml.runtime;
 import net.pilgrim.ccxml.ast.*;
 import net.pilgrim.ccxml.bridge.*;
 import net.pilgrim.ccxml.eval.CcxmlExpressionEvaluator;
+import net.pilgrim.statemachine.runtime.StateMachineSession;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import reactor.core.Disposable;
+import reactor.core.Disposables;
+import reactor.core.publisher.Mono;
 
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 /**
  * Active CCXML 1.0 session executing an event-driven state machine.
@@ -37,7 +43,10 @@ public class CcxmlSession {
     private volatile String currentState = "init";
     private final Map<String, Object> variables = new ConcurrentHashMap<>();
     private final Map<String, ScheduledFuture<?>> scheduledTasks = new ConcurrentHashMap<>();
+    private final Disposable.Composite activeSubscriptions = Disposables.composite();
+    private final List<Runnable> terminationListeners = new CopyOnWriteArrayList<>();
     private final AtomicBoolean terminated = new AtomicBoolean(false);
+    private volatile BiConsumer<String, CcxmlEvent> externalEventRouter;
 
     private final Queue<CcxmlEvent> eventQueue = new ConcurrentLinkedQueue<>();
     private final Object processLock = new Object();
@@ -136,6 +145,20 @@ public class CcxmlSession {
         return mediaBridge;
     }
 
+    public void addTerminationListener(Runnable listener) {
+        if (listener != null) {
+            if (terminated.get()) {
+                listener.run();
+            } else {
+                terminationListeners.add(listener);
+            }
+        }
+    }
+
+    public void setExternalEventRouter(BiConsumer<String, CcxmlEvent> externalEventRouter) {
+        this.externalEventRouter = externalEventRouter;
+    }
+
     public boolean isTerminated() {
         return terminated.get();
     }
@@ -143,11 +166,20 @@ public class CcxmlSession {
     public void terminate() {
         if (terminated.compareAndSet(false, true)) {
             LOG.info("CCXML session {} terminated", sessionId);
+            activeSubscriptions.dispose();
             for (ScheduledFuture<?> future : scheduledTasks.values()) {
                 future.cancel(true);
             }
             scheduledTasks.clear();
             eventQueue.clear();
+            for (Runnable listener : terminationListeners) {
+                try {
+                    listener.run();
+                } catch (Exception e) {
+                    LOG.warn("Error in CCXML termination listener for session {}", sessionId, e);
+                }
+            }
+            terminationListeners.clear();
         }
     }
 
@@ -236,16 +268,29 @@ public class CcxmlSession {
         String confId = currentEvent != null ? currentEvent.getConferenceId() : null;
 
         CcxmlEvent ev = new CcxmlEvent(resolvedEvent, connId, dlgId, confId, data);
+        String resolvedTarget = resolveString(target, currentEvent);
         String resolvedDelay = resolveString(delay, currentEvent);
-        Duration waitTime = parseDuration(resolvedDelay);
+        Duration waitTime = StateMachineSession.parseDuration(resolvedDelay);
+
+        Runnable deliver = () -> {
+            if (terminated.get()) return;
+            BiConsumer<String, CcxmlEvent> router = this.externalEventRouter;
+            if (resolvedTarget != null && !resolvedTarget.isBlank()
+                    && !resolvedTarget.equals(sessionId)
+                    && router != null) {
+                router.accept(resolvedTarget, ev);
+            } else {
+                processEvent(ev);
+            }
+        };
 
         if (waitTime.isZero() || waitTime.isNegative()) {
-            processEvent(ev);
+            deliver.run();
         } else {
             String sid = sendId != null ? resolveString(sendId, currentEvent) : UUID.randomUUID().toString();
             ScheduledFuture<?> future = SCHEDULER.schedule(() -> {
                 scheduledTasks.remove(sid);
-                processEvent(ev);
+                deliver.run();
             }, waitTime.toMillis(), TimeUnit.MILLISECONDS);
             scheduledTasks.put(sid, future);
         }
@@ -274,36 +319,39 @@ public class CcxmlSession {
 
     // Telephony bridges
     public void createCall(String dest, String callerId, String timeoutStr, String connIdVar, String aai) {
-        Duration timeout = parseDuration(timeoutStr);
+        Duration timeout = StateMachineSession.parseDuration(timeoutStr);
         Map<String, Object> hints = new HashMap<>();
         if (aai != null) hints.put("aai", aai);
 
-        connectionBridge.createCall(dest, callerId, timeout, hints)
-                .subscribe(connId -> {
-                    if (connIdVar != null && !connIdVar.isBlank() && connId != null) {
-                        setVariable(connIdVar, connId);
-                    }
-                });
+        subscribeBridge(connectionBridge.createCall(dest, callerId, timeout, hints), connId -> {
+            if (connIdVar != null && !connIdVar.isBlank() && connId != null) {
+                setVariable(connIdVar, connId);
+            }
+        }, "error.connection", null, null, null);
     }
 
     public void acceptCall(String connectionId, String hints) {
-        connectionBridge.acceptCall(connectionId).subscribe();
+        subscribeBridge(connectionBridge.acceptCall(connectionId), null, "error.connection", connectionId, null, null);
     }
 
     public void rejectCall(String connectionId, int statusCode, String reason) {
-        connectionBridge.rejectCall(connectionId, statusCode, reason).subscribe();
+        subscribeBridge(connectionBridge.rejectCall(connectionId, statusCode, reason), null, "error.connection", connectionId, null, null);
     }
 
     public void redirectCall(String connectionId, String dest, String reason) {
-        connectionBridge.redirectCall(connectionId, dest, reason).subscribe();
+        subscribeBridge(connectionBridge.redirectCall(connectionId, dest, reason), null, "error.connection", connectionId, null, null);
     }
 
     public void disconnectCall(String connectionId, String reason) {
-        connectionBridge.disconnectCall(connectionId, reason).subscribe();
+        subscribeBridge(connectionBridge.disconnectCall(connectionId, reason), null, "error.connection", connectionId, null, null);
     }
 
     // Dialog bridges
     public void startDialog(String src, String type, String dialogIdVar, String connectionId, String conferenceId, String namelist, Map<String, String> parameters) {
+        startDialog(null, src, type, dialogIdVar, connectionId, conferenceId, namelist, parameters);
+    }
+
+    public void startDialog(String preparedDialogId, String src, String type, String dialogIdVar, String connectionId, String conferenceId, String namelist, Map<String, String> parameters) {
         Map<String, Object> params = new HashMap<>();
         if (namelist != null && !namelist.isBlank()) {
             for (String varName : namelist.trim().split("\\s+")) {
@@ -316,20 +364,19 @@ public class CcxmlSession {
             params.putAll(parameters);
         }
 
-        dialogBridge.startDialog(src, type, connectionId, conferenceId, params)
-                .subscribe(dlgId -> {
-                    if (dialogIdVar != null && !dialogIdVar.isBlank() && dlgId != null) {
-                        setVariable(dialogIdVar, dlgId);
-                    }
-                });
+        subscribeBridge(dialogBridge.startDialog(preparedDialogId, src, type, connectionId, conferenceId, params), dlgId -> {
+            if (dialogIdVar != null && !dialogIdVar.isBlank() && dlgId != null) {
+                setVariable(dialogIdVar, dlgId);
+            }
+        }, "error.dialog", connectionId, preparedDialogId, conferenceId);
     }
 
     public void terminateDialog(String dialogId, boolean immediate) {
-        dialogBridge.terminateDialog(dialogId, immediate).subscribe();
+        subscribeBridge(dialogBridge.terminateDialog(dialogId, immediate), null, "error.dialog", null, dialogId, null);
     }
 
     public void prepareDialog(String dialogId, String src, String type) {
-        dialogBridge.prepareDialog(dialogId, src, type).subscribe();
+        subscribeBridge(dialogBridge.prepareDialog(dialogId, src, type), null, "error.dialog", null, dialogId, null);
     }
 
     // Media bridges
@@ -337,24 +384,50 @@ public class CcxmlSession {
         Map<String, Object> attrs = new HashMap<>();
         if (reservedTalkers != null) attrs.put("reservedTalkers", reservedTalkers);
 
-        mediaBridge.createConference(confName, attrs)
-                .subscribe(confId -> {
-                    if (confIdVar != null && !confIdVar.isBlank() && confId != null) {
-                        setVariable(confIdVar, confId);
-                    }
-                });
+        subscribeBridge(mediaBridge.createConference(confName, attrs), confId -> {
+            if (confIdVar != null && !confIdVar.isBlank() && confId != null) {
+                setVariable(confIdVar, confId);
+            }
+        }, "error.conference", null, null, null);
     }
 
     public void destroyConference(String conferenceId) {
-        mediaBridge.destroyConference(conferenceId).subscribe();
+        subscribeBridge(mediaBridge.destroyConference(conferenceId), null, "error.conference", null, null, conferenceId);
     }
 
     public void join(String id1, String id2, DuplexMode duplex) {
-        mediaBridge.join(id1, id2, duplex).subscribe();
+        subscribeBridge(mediaBridge.join(id1, id2, duplex), null, "error.conference", id1, null, id2);
     }
 
     public void unjoin(String id1, String id2) {
-        mediaBridge.unjoin(id1, id2).subscribe();
+        subscribeBridge(mediaBridge.unjoin(id1, id2), null, "error.conference", id1, null, id2);
+    }
+
+    private <T> void subscribeBridge(Mono<T> mono,
+                                     Consumer<T> onSuccess,
+                                     String errorEventName,
+                                     String connectionId,
+                                     String dialogId,
+                                     String conferenceId) {
+        if (terminated.get() || mono == null) return;
+        Disposable[] holder = new Disposable[1];
+        holder[0] = mono.doFinally(sig -> {
+            if (holder[0] != null) activeSubscriptions.remove(holder[0]);
+        }).subscribe(
+                val -> {
+                    if (!terminated.get() && onSuccess != null) {
+                        onSuccess.accept(val);
+                    }
+                },
+                err -> {
+                    LOG.error("CCXML session {} bridge call failed ({}): {}", sessionId, errorEventName, err.getMessage(), err);
+                    if (!terminated.get() && errorEventName != null) {
+                        processEvent(new CcxmlEvent(errorEventName, connectionId, dialogId, conferenceId,
+                                Map.of("reason", err.getMessage() != null ? err.getMessage() : err.getClass().getSimpleName())));
+                    }
+                }
+        );
+        activeSubscriptions.add(holder[0]);
     }
 
     public void executeScript(String script, CcxmlEvent event) {
@@ -364,36 +437,18 @@ public class CcxmlSession {
         for (String line : lines) {
             String trimmed = line.trim();
             if (trimmed.isEmpty() || trimmed.startsWith("//")) continue;
-            if (trimmed.contains("=")) {
-                int eq = trimmed.indexOf('=');
+            int eq = StateMachineSession.findAssignmentEquals(trimmed);
+            if (eq > 0) {
                 String varName = trimmed.substring(0, eq).trim();
+                if (varName.startsWith("var ") || varName.startsWith("let ") || varName.startsWith("const ")) {
+                    varName = varName.substring(varName.indexOf(' ') + 1).trim();
+                }
                 String expr = trimmed.substring(eq + 1).trim();
                 Object val = CcxmlExpressionEvaluator.evaluate(expr, variables, eventScope);
                 setVariable(varName, val);
             } else {
                 CcxmlExpressionEvaluator.evaluate(trimmed, variables, eventScope);
             }
-        }
-    }
-
-    private Duration parseDuration(String s) {
-        if (s == null || s.isBlank()) {
-            return Duration.ZERO;
-        }
-        String str = s.trim().toLowerCase();
-        try {
-            if (str.endsWith("ms")) {
-                long ms = Long.parseLong(str.substring(0, str.length() - 2).trim());
-                return Duration.ofMillis(ms);
-            } else if (str.endsWith("s")) {
-                long sec = Long.parseLong(str.substring(0, str.length() - 1).trim());
-                return Duration.ofSeconds(sec);
-            } else {
-                long ms = Long.parseLong(str);
-                return Duration.ofMillis(ms);
-            }
-        } catch (NumberFormatException e) {
-            return Duration.ZERO;
         }
     }
 }

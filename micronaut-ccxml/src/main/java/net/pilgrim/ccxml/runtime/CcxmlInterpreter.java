@@ -44,12 +44,23 @@ public class CcxmlInterpreter {
 
     public CcxmlSession createSession(String sessionId, CcxmlDocument document) {
         CcxmlSession session = new CcxmlSession(sessionId, document, connectionBridge, dialogBridge, mediaBridge);
+        session.setExternalEventRouter((targetId, ev) -> {
+            CcxmlSession target = activeSessions.get(targetId);
+            if (target != null && !target.isTerminated()) {
+                target.processEvent(ev);
+            }
+        });
+        session.addTerminationListener(() -> activeSessions.remove(sessionId, session));
         activeSessions.put(sessionId, session);
         return session;
     }
 
     public CcxmlSession getSession(String sessionId) {
         return activeSessions.get(sessionId);
+    }
+
+    public int getActiveSessionCount() {
+        return activeSessions.size();
     }
 
     public void removeSession(String sessionId) {

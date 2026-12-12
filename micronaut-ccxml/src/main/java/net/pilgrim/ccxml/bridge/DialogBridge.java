@@ -32,6 +32,13 @@ public interface DialogBridge {
     Mono<String> startDialog(String src, String type, String connectionId, String conferenceId, Map<String, Object> params);
 
     /**
+     * Starts an interactive dialog, optionally referencing a previously prepared {@code dialogId}.
+     */
+    default Mono<String> startDialog(String dialogId, String src, String type, String connectionId, String conferenceId, Map<String, Object> params) {
+        return startDialog(src, type, connectionId, conferenceId, params);
+    }
+
+    /**
      * Terminates an active dialog session.
      *
      * @param dialogId the dialog identifier

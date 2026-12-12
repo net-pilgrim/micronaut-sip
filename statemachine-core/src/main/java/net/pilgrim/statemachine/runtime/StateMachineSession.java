@@ -409,9 +409,12 @@ public class StateMachineSession {
         for (String line : lines) {
             String trimmed = line.trim();
             if (trimmed.isEmpty() || trimmed.startsWith("//")) continue;
-            if (trimmed.contains("=")) {
-                int eq = trimmed.indexOf('=');
+            int eq = findAssignmentEquals(trimmed);
+            if (eq > 0) {
                 String varName = trimmed.substring(0, eq).trim();
+                if (varName.startsWith("var ") || varName.startsWith("let ") || varName.startsWith("const ")) {
+                    varName = varName.substring(varName.indexOf(' ') + 1).trim();
+                }
                 String expr = trimmed.substring(eq + 1).trim();
                 Object val = ExpressionEvaluator.evaluate(expr, variables, eventScope);
                 setVariable(varName, val);
@@ -419,6 +422,34 @@ public class StateMachineSession {
                 ExpressionEvaluator.evaluate(trimmed, variables, eventScope);
             }
         }
+    }
+
+    /**
+     * Finds a top-level single '=' assignment operator outside string literals,
+     * ignoring comparison operators (==, ===, !=, !==, <=, >=).
+     */
+    public static int findAssignmentEquals(String statement) {
+        boolean inSingle = false;
+        boolean inDouble = false;
+        for (int i = 0; i < statement.length(); i++) {
+            char c = statement.charAt(i);
+            if (c == '\\' && (inSingle || inDouble)) {
+                i++;
+                continue;
+            }
+            if (c == '\'' && !inDouble) {
+                inSingle = !inSingle;
+            } else if (c == '"' && !inSingle) {
+                inDouble = !inDouble;
+            } else if (c == '=' && !inSingle && !inDouble) {
+                char prev = i > 0 ? statement.charAt(i - 1) : 0;
+                char next = i + 1 < statement.length() ? statement.charAt(i + 1) : 0;
+                if (prev != '=' && prev != '!' && prev != '<' && prev != '>' && next != '=') {
+                    return i;
+                }
+            }
+        }
+        return -1;
     }
 
     private String resolveString(String exprOrLiteral, Event currentEvent) {
@@ -435,7 +466,7 @@ public class StateMachineSession {
         return eval != null ? eval.toString() : s;
     }
 
-    private Duration parseDuration(String s) {
+    public static Duration parseDuration(String s) {
         if (s == null || s.isBlank()) {
             return Duration.ZERO;
         }

@@ -75,4 +75,52 @@ class VxmlDialogBridgeTest {
         assertEquals("vxml_finished", ccxmlSession.getCurrentState());
         assertEquals("verified", ccxmlSession.getVariable("vxmlResult"));
     }
+
+    @Test
+    void testPreparedDialogLookupByDialogIdEvictionAndMediaFactory() throws Exception {
+        String vxml = """
+            <?xml version="1.0" encoding="UTF-8"?>
+            <vxml version="2.1" xmlns="http://www.w3.org/2001/vxml">
+                <form id="prepared">
+                    <block>
+                        <assign name="status" expr="'from_prepared'"/>
+                        <exit expr="'ok'"/>
+                    </block>
+                </form>
+            </vxml>
+            """;
+
+        VxmlDialogBridge bridge = new VxmlDialogBridge();
+        java.util.concurrent.atomic.AtomicReference<String> mediaRequestedFor = new java.util.concurrent.atomic.AtomicReference<>();
+        bridge.setMediaFactory(key -> {
+            mediaRequestedFor.set(key);
+            return null;
+        });
+
+        // Prepare under dialogId != src
+        bridge.prepareDialog("prep-123", vxml, "application/voicexml+xml").block();
+        assertEquals(1, bridge.getPreparedDialogCount());
+
+        java.util.concurrent.CountDownLatch exitLatch = new java.util.concurrent.CountDownLatch(1);
+        java.util.concurrent.atomic.AtomicReference<CcxmlEvent> exitEvent = new java.util.concurrent.atomic.AtomicReference<>();
+        bridge.setEventSink(ev -> {
+            if ("dialog.exit".equals(ev.getName())) {
+                exitEvent.set(ev);
+                exitLatch.countDown();
+            }
+        });
+
+        String startedId = bridge.startDialog("prep-123", null, "application/voicexml+xml", "conn-9", null, java.util.Map.of()).block();
+        assertEquals("prep-123", startedId);
+        assertEquals(0, bridge.getPreparedDialogCount(), "Prepared dialog should be evicted once started");
+        assertEquals("conn-9", mediaRequestedFor.get(), "mediaFactory should be invoked for the session");
+        assertTrue(exitLatch.await(2, java.util.concurrent.TimeUnit.SECONDS));
+        assertEquals("from_prepared", exitEvent.get().getData().get("status"));
+
+        // Verify bounded cap on preparedDialogs
+        for (int i = 0; i < VxmlDialogBridge.MAX_PREPARED_DIALOGS + 20; i++) {
+            bridge.prepareDialog("cap-" + i, vxml, "application/voicexml+xml").block();
+        }
+        assertTrue(bridge.getPreparedDialogCount() <= VxmlDialogBridge.MAX_PREPARED_DIALOGS);
+    }
 }

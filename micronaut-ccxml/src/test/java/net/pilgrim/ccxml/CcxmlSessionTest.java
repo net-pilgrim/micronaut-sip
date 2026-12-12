@@ -6,6 +6,7 @@ import net.pilgrim.ccxml.bridge.InMemoryDialogBridge;
 import net.pilgrim.ccxml.bridge.InMemoryMediaBridge;
 import net.pilgrim.ccxml.parser.CcxmlParser;
 import net.pilgrim.ccxml.runtime.CcxmlEvent;
+import net.pilgrim.ccxml.runtime.CcxmlInterpreter;
 import net.pilgrim.ccxml.runtime.CcxmlSession;
 import org.junit.jupiter.api.Test;
 
@@ -165,5 +166,63 @@ class CcxmlSessionTest {
 
         Thread.sleep(250);
         assertEquals(false, session.getVariable("delayedFired"));
+    }
+
+    @Test
+    void testInterpreterEvictsExitedSessionAndRoutesTargetSend() {
+        String receiverXml = """
+            <ccxml version="1.0">
+                <var name="received" expr="false"/>
+                <eventprocessor>
+                    <transition event="cross.ping">
+                        <assign name="received" expr="true"/>
+                        <exit/>
+                    </transition>
+                </eventprocessor>
+            </ccxml>
+            """;
+        String senderXml = """
+            <ccxml version="1.0">
+                <var name="targetId" expr="'sess-recv'"/>
+                <eventprocessor>
+                    <transition event="go">
+                        <send event="'cross.ping'" target="targetId"/>
+                    </transition>
+                </eventprocessor>
+            </ccxml>
+            """;
+
+        CcxmlInterpreter interpreter = new CcxmlInterpreter();
+        CcxmlSession recv = interpreter.createSession("sess-recv", parser.parse(receiverXml));
+        CcxmlSession send = interpreter.createSession("sess-send", parser.parse(senderXml));
+        assertEquals(2, interpreter.getActiveSessionCount());
+
+        send.processEvent(new CcxmlEvent("go"));
+        assertEquals(true, recv.getVariable("received"));
+        assertTrue(recv.isTerminated());
+        assertNull(interpreter.getSession("sess-recv"), "Exited session must be evicted from CcxmlInterpreter");
+        assertEquals(1, interpreter.getActiveSessionCount());
+    }
+
+    @Test
+    void testScriptComparisonsAndQuotedEqualsDoNotCorruptVariables() {
+        String xml = """
+            <ccxml version="1.0">
+                <var name="x" expr="5"/>
+                <var name="eqCheck" expr="false"/>
+                <var name="label" expr="''"/>
+                <script>
+                    eqCheck = (x == 5);
+                    label = 'a=b';
+                    x == 5;
+                </script>
+                <eventprocessor/>
+            </ccxml>
+            """;
+        CcxmlSession session = new CcxmlSession(parser.parse(xml));
+        assertEquals(true, session.getVariable("eqCheck"));
+        assertEquals("a=b", session.getVariable("label"));
+        assertEquals(5L, ((Number) session.getVariable("x")).longValue());
+        assertNull(session.getVariable("x ="), "Comparison statement must not create bogus variable");
     }
 }

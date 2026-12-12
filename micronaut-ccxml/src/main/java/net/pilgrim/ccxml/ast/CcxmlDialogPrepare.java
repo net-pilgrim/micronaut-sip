@@ -13,10 +13,19 @@ public record CcxmlDialogPrepare(String src, String type, String dialogid) imple
 
     @Override
     public void execute(CcxmlSession session, CcxmlEvent event) {
-        Map<String, Object> eventScope = Map.of("event$", event);
+        Map<String, Object> eventScope = event != null ? Map.of("event$", event) : Map.of();
         Object resolvedSrc = CcxmlExpressionEvaluator.evaluate(src, session.getVariables(), eventScope);
         String finalSrc = resolvedSrc != null ? resolvedSrc.toString() : src;
 
-        session.prepareDialog(dialogid, finalSrc, type != null ? type : "application/voicexml+xml");
+        String resolvedId = dialogid;
+        if (dialogid != null && !dialogid.isBlank()) {
+            Object existing = session.getVariable(dialogid);
+            if (existing != null && !existing.toString().isBlank()) {
+                resolvedId = existing.toString();
+            } else {
+                session.setVariable(dialogid, dialogid);
+            }
+        }
+        session.prepareDialog(resolvedId, finalSrc, type != null ? type : "application/voicexml+xml");
     }
 }

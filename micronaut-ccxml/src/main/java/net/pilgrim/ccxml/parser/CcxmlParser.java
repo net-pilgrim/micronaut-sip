@@ -133,30 +133,7 @@ public class CcxmlParser {
         for (int i = 0; i < children.getLength(); i++) {
             Node node = children.item(i);
             if (node.getNodeType() != Node.ELEMENT_NODE) continue;
-            Element el = (Element) node;
-            String tag = getLocalName(el).toLowerCase();
-
-            switch (tag) {
-                case "var" -> executables.add(parseVar(el));
-                case "assign" -> executables.add(parseAssign(el));
-                case "script" -> executables.add(parseScript(el));
-                case "send" -> executables.add(parseSend(el));
-                case "cancel" -> executables.add(parseCancel(el));
-                case "exit" -> executables.add(parseExit(el));
-                case "if" -> executables.add(parseIf(el));
-                case "accept" -> executables.add(parseAccept(el));
-                case "reject" -> executables.add(parseReject(el));
-                case "createcall" -> executables.add(parseCreateCall(el));
-                case "redirect" -> executables.add(parseRedirect(el));
-                case "disconnect" -> executables.add(parseDisconnect(el));
-                case "dialogstart" -> executables.add(parseDialogStart(el));
-                case "dialogterminate" -> executables.add(parseDialogTerminate(el));
-                case "dialogprepare" -> executables.add(parseDialogPrepare(el));
-                case "createconference" -> executables.add(parseCreateConference(el));
-                case "destroyconference" -> executables.add(parseDestroyConference(el));
-                case "join" -> executables.add(parseJoin(el));
-                case "unjoin" -> executables.add(parseUnjoin(el));
-            }
+            executables.addAll(parseSingleExecutable((Element) node));
         }
         return executables;
     }
