@@ -122,9 +122,18 @@ final class SipStreamClientTransaction {
                                 finalResponseReceived.set(true);
                                 Disposable currentTimeout = timeoutTimer.getAndSet(null);
                                 if (currentTimeout != null) currentTimeout.dispose();
-                                sink.next(resp);
-                                sink.complete();
-                                ctx.close();
+                                if (isInvite && resp.getStatusCode() >= 300) {
+                                    // RFC 3261 §17.1.1.3: Send 3xx-6xx ACK with matching INVITE Via branch before closing
+                                    channelRef.set(null);
+                                    SipRequest ack = requestFactory.buildAck(request, resp, transport);
+                                    ctx.writeAndFlush(ack).addListener(ChannelFutureListener.CLOSE);
+                                    sink.next(resp);
+                                    sink.complete();
+                                } else {
+                                    sink.next(resp);
+                                    sink.complete();
+                                    ctx.close();
+                                }
                             }
                         }
                     }

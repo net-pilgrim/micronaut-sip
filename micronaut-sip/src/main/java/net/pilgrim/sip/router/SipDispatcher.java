@@ -188,9 +188,12 @@ public class SipDispatcher implements ExecutableMethodProcessor<SipController> {
                 return;
             }
 
-            // 2. RFC 3261 §13.3.1.4 / Timer G & H: Cancel 2xx retransmission on ACK
+            // 2. RFC 3261 §17.2.1 / §13.3.1.4: ACK confirms 3xx-6xx server tx or cancels 2xx Timer G/H
             if (request.getMethod() == SipMethod.ACK) {
-                transactionManager.handleAckReceived(request.getCallId());
+                if (transactionManager.handleAckReceived(request)) {
+                    sink.complete();
+                    return;
+                }
             }
 
             // 3. RFC 3262 PRACK validation & reliable provisional cancellation
@@ -240,7 +243,7 @@ public class SipDispatcher implements ExecutableMethodProcessor<SipController> {
             // 7. Route resolution
             SipRoute matchedRoute = routeRegistry.matchRoute(request, sessionManager);
             if (matchedRoute == null) {
-                handleUnmatchedRoute(request, txRef, tryingTimer, sink);
+                handleUnmatchedRoute(request, txRef, tryingTimer, terminalSender, sink);
                 return;
             }
 
@@ -250,8 +253,10 @@ public class SipDispatcher implements ExecutableMethodProcessor<SipController> {
                 handleResult(request, result, terminalSender, tryingTimer, txRef, sink);
             } catch (Throwable t) {
                 if (tryingTimer != null) tryingTimer.dispose();
-                transactionManager.removePendingTransaction(txRef);
-                handleDispatchError(t, request, sink::next, sink::complete);
+                handleDispatchError(t, request, terminalSender, () -> {
+                    transactionManager.removePendingTransaction(txRef);
+                    sink.complete();
+                });
             }
         });
     }
@@ -270,10 +275,18 @@ public class SipDispatcher implements ExecutableMethodProcessor<SipController> {
         LOG.info("Matching pending INVITE transaction found for CANCEL: Call-ID={}. Cancelling transaction.", request.getCallId());
         if (pendingTx.cancel()) {
             transactionManager.cancelReliableProvisional(request.getCallId());
-            sink.next(SipResponse.ok(request));
+            SipResponse cancelOk = SipResponse.ok(request);
+            transactionManager.cacheNonInviteResponseIfApplicable(request, cancelOk);
+            sink.next(cancelOk);
             sink.complete();
 
-            pendingTx.getOriginalSender().accept(SipResponse.requestTerminated(pendingTx.getRequest()));
+            SipResponse terminated = SipResponse.requestTerminated(pendingTx.getRequest());
+            SipResponse lastProv = pendingTx.getLastProvisionalResponse();
+            if (lastProv != null && lastProv.getTo() != null && lastProv.getTo().contains("tag=")) {
+                terminated.getHeaders().setTo(lastProv.getTo());
+            }
+            transactionManager.enterInviteCompletedState(pendingTx.getRequest(), terminated, pendingTx.getOriginalSender());
+            pendingTx.getOriginalSender().accept(terminated);
 
             if (sessionManager != null) {
                 SipSession session = sessionManager.getSession(request.getCallId());
@@ -305,6 +318,17 @@ public class SipDispatcher implements ExecutableMethodProcessor<SipController> {
                                                             Consumer<SipResponse> originalSender,
                                                             FluxSink<SipResponse> sink) {
         String txKey = transactionManager.resolveTransactionKey(request);
+        SipTransactionManager.CompletedInviteTransaction completedTx = transactionManager.findCompletedInvite(txKey);
+        if (completedTx != null) {
+            if (!completedTx.isConfirmed()) {
+                LOG.debug("Replaying {} response for duplicate INVITE in Completed state (branch: {})",
+                        completedTx.getResponse().getStatusCode(), txKey);
+                originalSender.accept(completedTx.getResponse());
+            }
+            sink.complete();
+            return null;
+        }
+
         PendingServerTransaction existingTx = transactionManager.getPendingTransactions().get(txKey);
         if (existingTx != null) {
             replayLastProvisional(existingTx, txKey, originalSender);
@@ -358,11 +382,14 @@ public class SipDispatcher implements ExecutableMethodProcessor<SipController> {
                 transactionManager.cacheNonInviteResponseIfApplicable(request, resp);
 
                 boolean isReliable = request.getTransport() != null && request.getTransport().isReliable();
-                if (request.getMethod() == SipMethod.INVITE
-                        && resp.getStatusCode() >= 200 && resp.getStatusCode() < 300
-                        && configuration.isUas2xxRetransmitEnabled()
-                        && !isReliable) {
-                    transactionManager.startTimerGAndH(request, resp, originalSender);
+                if (request.getMethod() == SipMethod.INVITE) {
+                    if (resp.getStatusCode() >= 200 && resp.getStatusCode() < 300) {
+                        if (configuration.isUas2xxRetransmitEnabled() && !isReliable) {
+                            transactionManager.startTimerGAndH(request, resp, originalSender);
+                        }
+                    } else if (resp.getStatusCode() >= 300) {
+                        transactionManager.enterInviteCompletedState(request, resp, originalSender);
+                    }
                 }
 
                 if (activeTx != null) {
@@ -386,23 +413,24 @@ public class SipDispatcher implements ExecutableMethodProcessor<SipController> {
     private void handleUnmatchedRoute(SipRequest request,
                                       PendingServerTransaction activeTx,
                                       Disposable tryingTimer,
+                                      Consumer<SipResponse> terminalSender,
                                       FluxSink<SipResponse> sink) {
         if (request.getMethod() == SipMethod.PRACK) {
             if ((sessionManager == null || sessionManager.getSession(request.getCallId()) == null)
                     && !transactionManager.hasActiveTransactionForCallId(request.getCallId())) {
                 LOG.warn("PRACK received for unknown session/transaction Call-ID: {}", request.getCallId());
-                sink.next(SipResponse.transactionDoesNotExist(request));
+                terminalSender.accept(SipResponse.transactionDoesNotExist(request));
                 sink.complete();
                 return;
             }
             LOG.debug("Auto-responding 200 OK to PRACK for Call-ID: {}", request.getCallId());
-            sink.next(SipResponse.ok(request));
+            terminalSender.accept(SipResponse.ok(request));
             sink.complete();
             return;
         }
         if (tryingTimer != null) tryingTimer.dispose();
+        handleNoRoute(request, terminalSender);
         transactionManager.removePendingTransaction(activeTx);
-        handleNoRoute(request, sink::next);
         sink.complete();
     }
 
@@ -434,8 +462,10 @@ public class SipDispatcher implements ExecutableMethodProcessor<SipController> {
                     },
                     error -> {
                         if (timer != null) timer.dispose();
-                        transactionManager.removePendingTransaction(activeTx);
-                        handleDispatchError(error, request, responseSender, sink::complete);
+                        handleDispatchError(error, request, responseSender, () -> {
+                            transactionManager.removePendingTransaction(activeTx);
+                            sink.complete();
+                        });
                     },
                     () -> {
                         if (timer != null) timer.dispose();
@@ -453,8 +483,10 @@ public class SipDispatcher implements ExecutableMethodProcessor<SipController> {
             stage.whenComplete((item, error) -> {
                 if (timer != null) timer.dispose();
                 if (error != null) {
-                    transactionManager.removePendingTransaction(activeTx);
-                    handleDispatchError(error, request, responseSender, sink::complete);
+                    handleDispatchError(error, request, responseSender, () -> {
+                        transactionManager.removePendingTransaction(activeTx);
+                        sink.complete();
+                    });
                 } else if (item instanceof SipResponse r) {
                     responseSender.accept(r);
                     sink.complete();
@@ -571,6 +603,10 @@ public class SipDispatcher implements ExecutableMethodProcessor<SipController> {
 
     public int getPendingTransactionCount() {
         return transactionManager.getPendingTransactionCount();
+    }
+
+    public int getCompletedInviteCount() {
+        return transactionManager.getCompletedInviteCount();
     }
 
     public int getPendingReliableResponseCount() {

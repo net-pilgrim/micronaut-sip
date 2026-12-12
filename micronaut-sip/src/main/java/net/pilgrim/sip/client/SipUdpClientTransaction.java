@@ -81,7 +81,8 @@ final class SipUdpClientTransaction {
                 txKeyRef.set(transactionKey);
                 methodKeyRef.set(methodKey);
 
-                AtomicBoolean anyResponseReceived = new AtomicBoolean(false);
+                AtomicBoolean inviteProvisionalReceived = new AtomicBoolean(false);
+                AtomicBoolean nonInviteProceeding = new AtomicBoolean(false);
                 AtomicBoolean finalResponseReceived = new AtomicBoolean(false);
                 AtomicBoolean ringTimeoutStarted = new AtomicBoolean(false);
                 AtomicBoolean timerDActive = new AtomicBoolean(false);
@@ -105,14 +106,10 @@ final class SipUdpClientTransaction {
 
                 if (configuration.isClientRetransmitEnabled()) {
                     scheduleRetransmissions(request, destination, configuration.getT1Ms(), configuration.getT2Ms(),
-                            isInvite, anyResponseReceived, finalResponseReceived, sink, retransmitTimer);
+                            isInvite, inviteProvisionalReceived, nonInviteProceeding, finalResponseReceived, sink, retransmitTimer);
                 }
 
                 Consumer<SipResponse> listener = response -> {
-                    anyResponseReceived.set(true);
-                    Disposable retr = retransmitTimer.getAndSet(null);
-                    if (retr != null) retr.dispose();
-
                     if (finalResponseReceived.get()) {
                         if (isInvite && response.getStatusCode() >= 300) {
                             LOG.debug("Timer D: Absorbing retransmitted {} response and resending ACK for Call-ID: {}",
@@ -124,23 +121,40 @@ final class SipUdpClientTransaction {
 
                     if (response.isProvisional()) {
                         if (isInvite) {
+                            inviteProvisionalReceived.set(true);
+                            Disposable retr = retransmitTimer.getAndSet(null);
+                            if (retr != null) retr.dispose();
                             Disposable currentTimeout = timeoutTimer.getAndSet(null);
                             if (currentTimeout != null) currentTimeout.dispose();
                             if (configuration.getRingTimeoutMs() > 0 && ringTimeoutStarted.compareAndSet(false, true)) {
                                 scheduleTimeout.accept("Ring timeout");
                             }
+                        } else if (nonInviteProceeding.compareAndSet(false, true) && configuration.isClientRetransmitEnabled()) {
+                            // RFC 3261 §17.1.2.2: Non-INVITE Proceeding continues Timer E at interval T2
+                            Disposable retr = retransmitTimer.getAndSet(null);
+                            if (retr != null) retr.dispose();
+                            long t2 = configuration.getT2Ms();
+                            scheduleRetransmissions(request, destination, t2, t2, false,
+                                    inviteProvisionalReceived, nonInviteProceeding, finalResponseReceived, sink, retransmitTimer);
                         }
                         sink.next(response);
                     } else if (response.isFinal()) {
                         finalResponseReceived.set(true);
+                        Disposable retr = retransmitTimer.getAndSet(null);
+                        if (retr != null) retr.dispose();
                         Disposable currentTimeout = timeoutTimer.getAndSet(null);
                         if (currentTimeout != null) currentTimeout.dispose();
 
                         if (isInvite && response.getStatusCode() >= 300) {
                             timerDActive.set(true);
                             server.sendUdp(requestFactory.buildAck(request, response, SipTransport.UDP), destination);
-                            Mono.delay(Duration.ofMillis(configuration.getT4Ms()), Schedulers.parallel())
-                                    .subscribe(t -> unregisterListeners.run());
+                            long timerDMs = configuration.getTimerDDelayMs();
+                            if (timerDMs > 0) {
+                                Mono.delay(Duration.ofMillis(timerDMs), Schedulers.parallel())
+                                        .subscribe(t -> unregisterListeners.run());
+                            } else {
+                                unregisterListeners.run();
+                            }
                         }
 
                         sink.next(response);
@@ -176,23 +190,29 @@ final class SipUdpClientTransaction {
                                          long currentDelay,
                                          long t2,
                                          boolean isInvite,
-                                         AtomicBoolean anyResponseReceived,
+                                         AtomicBoolean inviteProvisionalReceived,
+                                         AtomicBoolean nonInviteProceeding,
                                          AtomicBoolean finalResponseReceived,
                                          FluxSink<SipResponse> sink,
                                          AtomicReference<Disposable> retransmitTimer) {
         Disposable d = Mono.delay(Duration.ofMillis(currentDelay), Schedulers.parallel())
                 .subscribe(tick -> {
-                    if (anyResponseReceived.get() || finalResponseReceived.get() || sink.isCancelled()) {
+                    if (finalResponseReceived.get() || sink.isCancelled() || (isInvite && inviteProvisionalReceived.get())) {
                         return;
                     }
                     LOG.debug("Retransmitting SIP {} Call-ID: {} (interval: {}ms)",
                             request.getMethod(), request.getCallId(), currentDelay);
                     server.sendUdp(request, destination);
 
-                    long nextDelay = isInvite ? (currentDelay * 2) : Math.min(currentDelay * 2, t2);
+                    long nextDelay = isInvite
+                            ? (currentDelay * 2)
+                            : (nonInviteProceeding.get() ? t2 : Math.min(currentDelay * 2, t2));
                     scheduleRetransmissions(request, destination, nextDelay, t2, isInvite,
-                            anyResponseReceived, finalResponseReceived, sink, retransmitTimer);
+                            inviteProvisionalReceived, nonInviteProceeding, finalResponseReceived, sink, retransmitTimer);
                 });
-        retransmitTimer.set(d);
+        Disposable prev = retransmitTimer.getAndSet(d);
+        if (prev != null && prev != d) {
+            prev.dispose();
+        }
     }
 }

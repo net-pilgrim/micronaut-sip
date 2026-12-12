@@ -1136,6 +1136,199 @@ public class SipTimerTest {
         assertEquals(180, responses2.get(0).getStatusCode(), "Provisional response must be replayed per RFC 3261 §17.2.1");
     }
 
+    @SipController
+    static class CountingBusyController {
+        final AtomicInteger inviteCalls = new AtomicInteger();
+
+        @OnInvite
+        public SipResponse onInvite(SipRequest req) {
+            inviteCalls.incrementAndGet();
+            return SipResponse.busyHere(req);
+        }
+    }
+
+    @Test
+    void testServerInvite3xxTo6xxCompletedConfirmedLifecycleAndDedupe() {
+        VirtualTimeScheduler scheduler = VirtualTimeScheduler.create();
+        SipServerConfiguration config = new SipServerConfiguration();
+        config.setT1Ms(500);
+        config.setT2Ms(4000);
+        config.setT4Ms(5000);
+        config.setTimerHDelayMs(32000);
+
+        SipDispatcher dispatcher = new SipDispatcher(null, sessionManager, config);
+        dispatcher.setTimerScheduler(scheduler);
+        CountingBusyController controller = new CountingBusyController();
+        dispatcher.registerController(controller);
+
+        SipRequest invite = createInvite("completed-486-call");
+        List<SipResponse> sent = new ArrayList<>();
+        dispatcher.dispatch(invite, sent::add);
+
+        assertEquals(1, controller.inviteCalls.get());
+        assertEquals(1, sent.size());
+        assertEquals(486, sent.get(0).getStatusCode());
+        assertEquals(1, dispatcher.getCompletedInviteCount());
+
+        // Retransmitted UDP INVITE in Completed state must replay 486 without re-invoking @OnInvite
+        List<SipResponse> replay = new ArrayList<>();
+        dispatcher.dispatch(invite, replay::add);
+        assertEquals(1, controller.inviteCalls.get(), "@OnInvite must not be re-invoked for retransmitted INVITE");
+        assertEquals(1, replay.size());
+        assertEquals(486, replay.get(0).getStatusCode());
+
+        // Timer G retransmits 486 at T1 (500ms) and 2*T1 (1000ms)
+        scheduler.advanceTimeBy(Duration.ofMillis(500));
+        assertEquals(2, sent.size());
+        scheduler.advanceTimeBy(Duration.ofMillis(1000));
+        assertEquals(3, sent.size());
+
+        // ACK confirms Completed -> Confirmed, stops Timer G, starts Timer I (T4=5s)
+        SipRequest ack = SipRequest.builder(SipMethod.ACK, invite.getUri())
+                .from(invite.getFrom())
+                .to(sent.get(0).getTo())
+                .callId(invite.getCallId())
+                .cseq(1, SipMethod.ACK)
+                .via(invite.getVia())
+                .remoteAddress(invite.getRemoteAddress())
+                .build();
+        ack.setTransport(SipTransport.UDP);
+        dispatcher.dispatch(ack, r -> {});
+
+        // Retransmitted INVITE in Confirmed state is absorbed silently
+        List<SipResponse> confirmedReplay = new ArrayList<>();
+        dispatcher.dispatch(invite, confirmedReplay::add);
+        assertEquals(1, controller.inviteCalls.get());
+        assertEquals(0, confirmedReplay.size());
+
+        // Timer G stopped; after Timer I (5s), transaction is removed
+        scheduler.advanceTimeBy(Duration.ofSeconds(6));
+        assertEquals(3, sent.size(), "No further 486 retransmissions after ACK");
+        assertEquals(0, dispatcher.getCompletedInviteCount(), "Confirmed INVITE tx must expire after Timer I");
+    }
+
+    @Test
+    void testClientTimerEContinuesAtT2DuringProceedingAfter100Trying() throws Exception {
+        SipServerConfiguration config = new SipServerConfiguration();
+        config.setT1Ms(30);
+        config.setT2Ms(60);
+        config.setTimerFDelayMs(1000);
+        config.setClientRetransmitEnabled(true);
+
+        CapturingSipNettyServer stubServer = new CapturingSipNettyServer(config, 1);
+        client = new ReactiveSipClient(stubServer, responseRouter, config);
+
+        SipRequest options = SipRequest.builder(SipMethod.OPTIONS, "sip:bob@biloxi.com")
+                .from("sip:alice@atlanta.com")
+                .to("sip:bob@biloxi.com")
+                .callId("timer-e-100-" + UUID.randomUUID())
+                .cseq(1, SipMethod.OPTIONS)
+                .via("SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-te-" + UUID.randomUUID().toString().substring(0, 8))
+                .remoteAddress(new InetSocketAddress("127.0.0.1", 5060))
+                .build();
+        options.setTransport(SipTransport.UDP);
+
+        client.sendWithProvisional(options, new InetSocketAddress("127.0.0.1", 5060)).subscribe();
+        assertTrue(stubServer.awaitSends(200, TimeUnit.MILLISECONDS));
+
+        // Deliver 100 Trying -> non-INVITE enters Proceeding, Timer E must KEEP firing at T2 (60ms)
+        responseRouter.handleResponse(SipResponse.trying(options));
+        int countAtTrying = stubServer.getSentMessages().size();
+
+        Thread.sleep(160);
+        int countAfterProceeding = stubServer.getSentMessages().size();
+        assertTrue(countAfterProceeding >= countAtTrying + 2,
+                "Timer E must keep retransmitting at T2 after 100 Trying (before=" + countAtTrying + ", after=" + countAfterProceeding + ")");
+
+        // Final 200 OK stops Timer E
+        responseRouter.handleResponse(SipResponse.ok(options));
+        int countAtFinal = stubServer.getSentMessages().size();
+        Thread.sleep(120);
+        assertEquals(countAtFinal, stubServer.getSentMessages().size(), "Timer E must stop after final response");
+    }
+
+    @Test
+    void testClientTimerDDefaultAndMultiple3xxTo6xxRetransmissionsReuseInviteBranch() throws Exception {
+        SipServerConfiguration config = new SipServerConfiguration();
+        assertTrue(config.getTimerDDelayMs() >= 32000, "RFC 3261 §17.1.1.2 requires Timer D >= 32s on UDP");
+        config.setTimerDDelayMs(200); // short for fast test verification
+
+        CapturingSipNettyServer stubServer = new CapturingSipNettyServer(config);
+        client = new ReactiveSipClient(stubServer, responseRouter, config);
+
+        SipRequest invite = createInvite("timer-d-multi-" + UUID.randomUUID());
+        String inviteBranch = invite.getBranch();
+        InetSocketAddress destination = new InetSocketAddress("127.0.0.1", 5060);
+
+        List<SipResponse> received = Collections.synchronizedList(new ArrayList<>());
+        client.send(invite, destination).subscribe(received::add);
+
+        SipResponse busy = SipResponse.busyHere(invite);
+        // First 486 + two retransmissions (3 total)
+        responseRouter.handleResponse(busy);
+        responseRouter.handleResponse(busy);
+        responseRouter.handleResponse(busy);
+
+        List<SipRequest> acks = stubServer.getSentMessages().stream()
+                .filter(m -> m instanceof SipRequest r && r.getMethod() == SipMethod.ACK)
+                .map(m -> (SipRequest) m)
+                .toList();
+        assertEquals(3, acks.size(), "Client must send ACK on initial 486 and both retransmissions during Timer D");
+        for (SipRequest ack : acks) {
+            assertEquals(inviteBranch, ack.getBranch(), "3xx-6xx ACK must reuse INVITE topmost Via branch");
+        }
+        assertEquals(1, received.size(), "Retransmitted 486 responses must be absorbed");
+
+        // After Timer D expires, listeners are cleaned up
+        Thread.sleep(260);
+        assertEquals(0, responseRouter.getActiveListenerCount(), "Timer D expiry must unregister response listeners");
+    }
+
+    @Test
+    void testTcpClientSendsAckWithMatchingBranchOn3xxTo6xxInviteResponse() throws Exception {
+        SipServerConfiguration serverCfg = new SipServerConfiguration();
+        serverCfg.setUdpEnabled(false);
+        serverCfg.setTcpEnabled(true);
+        serverCfg.setTcpHost("127.0.0.1");
+        serverCfg.setTcpPort(0);
+        serverCfg.setAuto100TryingEnabled(false);
+
+        SipSessionManager localSm = new SipSessionManager();
+        SipDispatcher dispatcher = new SipDispatcher(null, localSm, serverCfg);
+        dispatcher.registerController(new CountingBusyController());
+
+        SipResponseRouter serverRouter = new SipResponseRouter();
+        SipNettyServer tcpServer = new SipNettyServer(serverCfg, dispatcher, serverRouter);
+        tcpServer.start();
+        ReactiveSipClient tcpClient = new ReactiveSipClient(tcpServer, serverRouter, serverCfg);
+        try {
+            int tcpPort = tcpServer.getTcpPort();
+            SipRequest invite = SipRequest.builder(SipMethod.INVITE, "sip:bob@127.0.0.1:" + tcpPort + ";transport=tcp")
+                    .from("<sip:alice@127.0.0.1>;tag=tcp-ack-tag")
+                    .to("<sip:bob@127.0.0.1>")
+                    .callId("tcp-486-ack-" + UUID.randomUUID())
+                    .cseq(1, SipMethod.INVITE)
+                    .via("SIP/2.0/TCP 127.0.0.1:5060;branch=z9hG4bK-tcp-486")
+                    .build();
+            invite.setTransport(SipTransport.TCP);
+
+            SipResponse resp = tcpClient.send(invite, new InetSocketAddress("127.0.0.1", tcpPort), Duration.ofSeconds(3)).block();
+            assertNotNull(resp);
+            assertEquals(486, resp.getStatusCode());
+
+            // Server's Completed TCP INVITE transaction is immediately removed (Timer I = 0 on reliable transport) once ACK arrives
+            long deadline = System.currentTimeMillis() + 2000;
+            while (dispatcher.getCompletedInviteCount() > 0 && System.currentTimeMillis() < deadline) {
+                Thread.sleep(20);
+            }
+            assertEquals(0, dispatcher.getCompletedInviteCount(),
+                    "TCP client must send matching-branch ACK for 486 so server transitions Completed -> Confirmed -> Terminated");
+        } finally {
+            tcpClient.shutdown();
+            tcpServer.stop();
+        }
+    }
+
     // =========================================================================
     // Helpers
     // =========================================================================

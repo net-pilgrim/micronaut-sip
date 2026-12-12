@@ -60,6 +60,7 @@ public class SipServerConfiguration {
     private long t2Ms = 4000;
     private long t4Ms = 5000;
     private long timerBDelayMs = 32000; // 64 * T1 (INVITE client transaction)
+    private long timerDDelayMs = 32000; // >= 32s (UDP INVITE client Completed wait)
     private long timerFDelayMs = 32000; // 64 * T1 (Non-INVITE client transaction)
     private long timerHDelayMs = 32000; // 64 * T1 (UAS wait for ACK)
     private long timerJDelayMs = 32000; // 64 * T1 (UAS non-INVITE response replay cache)
@@ -560,6 +561,19 @@ public class SipServerConfiguration {
     @Property(name = "sip.server.timer.b-ms")
     public void setTimerBNestedDelayMs(long timerBDelayMs) {
         this.timerBDelayMs = timerBDelayMs;
+    }
+
+    public long getTimerDDelayMs() {
+        return timerDDelayMs;
+    }
+
+    public void setTimerDDelayMs(long timerDDelayMs) {
+        this.timerDDelayMs = timerDDelayMs;
+    }
+
+    @Property(name = "sip.server.timer.d-ms")
+    public void setTimerDNestedDelayMs(long timerDDelayMs) {
+        this.timerDDelayMs = timerDDelayMs;
     }
 
     public long getTimerFDelayMs() {

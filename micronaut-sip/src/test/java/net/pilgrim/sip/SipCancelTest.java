@@ -17,6 +17,7 @@ import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
+import reactor.test.scheduler.VirtualTimeScheduler;
 
 import java.net.InetSocketAddress;
 import java.time.Duration;
@@ -207,5 +208,86 @@ public class SipCancelTest {
 
         assertEquals(1, cancelResponses.size());
         assertEquals(481, cancelResponses.get(0).getStatusCode());
+    }
+
+    @Test
+    void testCancelCaches200OkAndReusesEarlyToTagOn487WithTimerG() {
+        VirtualTimeScheduler scheduler = VirtualTimeScheduler.create();
+        configuration.setT1Ms(500);
+        configuration.setT2Ms(4000);
+        configuration.setTimerHDelayMs(32000);
+        configuration.setTimerJDelayMs(32000);
+        dispatcher.setTimerScheduler(scheduler);
+
+        AsyncCallController controller = new AsyncCallController();
+        dispatcher.registerController(controller);
+
+        String callId = "cancel-rfc3261-call";
+        String branch = "z9hG4bK-cancel-rfc";
+        InetSocketAddress remote = new InetSocketAddress("127.0.0.1", 5060);
+
+        SipRequest invite = SipRequest.builder(SipMethod.INVITE, "sip:bob@biloxi.com")
+                .from("<sip:alice@atlanta.com>;tag=alice1")
+                .to("<sip:bob@biloxi.com>")
+                .callId(callId)
+                .cseq(1, SipMethod.INVITE)
+                .via("SIP/2.0/UDP 127.0.0.1:5060;branch=" + branch)
+                .remoteAddress(remote)
+                .build();
+        invite.setTransport(SipTransport.UDP);
+
+        List<SipResponse> inviteResponses = Collections.synchronizedList(new ArrayList<>());
+        dispatcher.dispatch(invite, inviteResponses::add);
+        assertEquals(1, inviteResponses.size());
+        assertEquals(180, inviteResponses.get(0).getStatusCode());
+        String earlyTo = inviteResponses.get(0).getTo();
+        assertTrue(earlyTo.contains("tag="), "180 Ringing must establish an early To-tag");
+
+        SipRequest cancel = SipRequest.builder(SipMethod.CANCEL, "sip:bob@biloxi.com")
+                .from("<sip:alice@atlanta.com>;tag=alice1")
+                .to("<sip:bob@biloxi.com>")
+                .callId(callId)
+                .cseq(1, SipMethod.CANCEL)
+                .via("SIP/2.0/UDP 127.0.0.1:5060;branch=" + branch)
+                .remoteAddress(remote)
+                .build();
+        cancel.setTransport(SipTransport.UDP);
+
+        List<SipResponse> cancelResp1 = new ArrayList<>();
+        dispatcher.dispatch(cancel, cancelResp1::add);
+        assertEquals(1, cancelResp1.size());
+        assertEquals(200, cancelResp1.get(0).getStatusCode());
+
+        // Retransmitted UDP CANCEL must receive cached 200 OK via Timer J (not 481)
+        List<SipResponse> cancelResp2 = new ArrayList<>();
+        dispatcher.dispatch(cancel, cancelResp2::add);
+        assertEquals(1, cancelResp2.size());
+        assertEquals(200, cancelResp2.get(0).getStatusCode());
+
+        // 487 must reuse early dialog To-tag
+        assertEquals(2, inviteResponses.size());
+        SipResponse resp487 = inviteResponses.get(1);
+        assertEquals(487, resp487.getStatusCode());
+        assertEquals(earlyTo, resp487.getTo(), "487 Request Terminated must reuse the early dialog To-tag");
+
+        // Timer G must retransmit 487 over UDP at T1
+        scheduler.advanceTimeBy(Duration.ofMillis(500));
+        assertEquals(3, inviteResponses.size(), "Timer G must retransmit 487 on UDP");
+        assertEquals(487, inviteResponses.get(2).getStatusCode());
+
+        // ACK confirms the 487 transaction and stops Timer G
+        SipRequest ack = SipRequest.builder(SipMethod.ACK, "sip:bob@biloxi.com")
+                .from("<sip:alice@atlanta.com>;tag=alice1")
+                .to(earlyTo)
+                .callId(callId)
+                .cseq(1, SipMethod.ACK)
+                .via("SIP/2.0/UDP 127.0.0.1:5060;branch=" + branch)
+                .remoteAddress(remote)
+                .build();
+        ack.setTransport(SipTransport.UDP);
+        dispatcher.dispatch(ack, r -> {});
+
+        scheduler.advanceTimeBy(Duration.ofSeconds(10));
+        assertEquals(3, inviteResponses.size(), "ACK must stop Timer G retransmissions for 487");
     }
 }

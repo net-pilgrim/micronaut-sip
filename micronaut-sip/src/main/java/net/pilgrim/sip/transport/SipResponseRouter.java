@@ -39,9 +39,6 @@ public class SipResponseRouter {
             Consumer<SipResponse> listener = listeners.get(typedKey);
             if (listener != null) {
                 listener.accept(response);
-                if (response.isFinal()) {
-                    listeners.remove(typedKey);
-                }
                 return true;
             }
         }
@@ -51,10 +48,6 @@ public class SipResponseRouter {
             Consumer<SipResponse> listener = listeners.get(branch);
             if (listener != null) {
                 listener.accept(response);
-                if (response.isFinal()) {
-                    // Final response completes client transaction
-                    listeners.remove(branch);
-                }
                 return true;
             }
         }
@@ -65,9 +58,6 @@ public class SipResponseRouter {
             Consumer<SipResponse> listener = listeners.get(callId);
             if (listener != null) {
                 listener.accept(response);
-                if (response.isFinal()) {
-                    listeners.remove(callId);
-                }
                 return true;
             }
         }

@@ -19,6 +19,7 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -38,9 +39,12 @@ class SipTransactionManager {
     private final SipMetrics metrics;
 
     private final ConcurrentMap<String, PendingServerTransaction> pendingTransactions = new ConcurrentHashMap<>();
+    private final ConcurrentMap<String, CompletedInviteTransaction> completedInviteTransactions = new ConcurrentHashMap<>();
+    private final ConcurrentLinkedQueue<String> completedInviteOrder = new ConcurrentLinkedQueue<>();
     private final ConcurrentMap<String, Pending2xxRetransmission> pending2xxRetransmissions = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, PendingReliableProvisional> pendingReliableResponses = new ConcurrentHashMap<>();
     private final ConcurrentMap<String, SipResponse> nonInviteResponseCache = new ConcurrentHashMap<>();
+    private final ConcurrentLinkedQueue<String> nonInviteCacheOrder = new ConcurrentLinkedQueue<>();
 
     private volatile Scheduler timerScheduler = Schedulers.parallel();
 
@@ -95,6 +99,14 @@ class SipTransactionManager {
         return pendingTransactions.size();
     }
 
+    public int getCompletedInviteCount() {
+        return completedInviteTransactions.size();
+    }
+
+    public CompletedInviteTransaction findCompletedInvite(String txKey) {
+        return txKey != null ? completedInviteTransactions.get(txKey) : null;
+    }
+
     public int getPending2xxRetransmissionCount() {
         return pending2xxRetransmissions.size();
     }
@@ -108,11 +120,21 @@ class SipTransactionManager {
     }
 
     public boolean hasPendingReliableProvisional(String callId) {
-        return pendingReliableResponses.containsKey(callId);
+        if (callId == null) return false;
+        for (PendingReliableProvisional p : pendingReliableResponses.values()) {
+            if (callId.equals(p.getCallId())) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public int getNonInviteResponseCacheSize() {
         return nonInviteResponseCache.size();
+    }
+
+    private int maxCacheEntries() {
+        return Math.max(1000, configuration.getMaxSessions());
     }
 
     public SipResponse getCachedNonInviteResponse(SipRequest request) {
@@ -129,10 +151,109 @@ class SipTransactionManager {
                 && !isReliable
                 && configuration.getTimerJDelayMs() > 0) {
             String txKey = resolveServerTransactionKey(request);
-            nonInviteResponseCache.put(txKey, response);
+            boolean isNew = nonInviteResponseCache.put(txKey, response) == null;
+            if (isNew) {
+                nonInviteCacheOrder.offer(txKey);
+                int maxEntries = maxCacheEntries();
+                while (nonInviteResponseCache.size() > maxEntries) {
+                    String oldest = nonInviteCacheOrder.poll();
+                    if (oldest == null) break;
+                    nonInviteResponseCache.remove(oldest);
+                }
+            }
             Mono.delay(Duration.ofMillis(configuration.getTimerJDelayMs()), timerScheduler)
-                    .subscribe(tick -> nonInviteResponseCache.remove(txKey));
+                    .subscribe(tick -> nonInviteResponseCache.remove(txKey, response));
         }
+    }
+
+    /**
+     * Enters RFC 3261 §17.2.1 Completed state for a server INVITE final 3xx-6xx response:
+     * retransmits on UDP via Timer G, waits for ACK via Timer H, and deduplicates retransmitted INVITEs.
+     */
+    public void enterInviteCompletedState(SipRequest request, SipResponse response, Consumer<SipResponse> sender) {
+        if (request.getMethod() != SipMethod.INVITE || response.getStatusCode() < 300) {
+            return;
+        }
+        String txKey = resolveTransactionKey(request);
+        CompletedInviteTransaction completed = new CompletedInviteTransaction(txKey, response, sender);
+        CompletedInviteTransaction previous = completedInviteTransactions.put(txKey, completed);
+        if (previous != null) {
+            previous.cancel();
+        } else {
+            completedInviteOrder.offer(txKey);
+            int maxEntries = maxCacheEntries();
+            while (completedInviteTransactions.size() > maxEntries) {
+                String oldest = completedInviteOrder.poll();
+                if (oldest == null) break;
+                CompletedInviteTransaction evicted = completedInviteTransactions.remove(oldest);
+                if (evicted != null) evicted.cancel();
+            }
+        }
+
+        boolean isReliable = request.getTransport() != null && request.getTransport().isReliable();
+        if (!isReliable && configuration.getT1Ms() > 0) {
+            scheduleCompletedInviteTimerG(completed, configuration.getT1Ms(), configuration.getT2Ms());
+        }
+
+        long timerH = configuration.getTimerHDelayMs();
+        if (timerH > 0) {
+            Disposable hDisp = Mono.delay(Duration.ofMillis(timerH), timerScheduler)
+                    .subscribe(tick -> {
+                        if (!completed.isConfirmed()) {
+                            LOG.debug("Timer H expired for completed INVITE {} ({}). Terminating transaction.",
+                                    txKey, response.getStatusCode());
+                            completedInviteTransactions.remove(txKey, completed);
+                            completed.cancel();
+                        }
+                    });
+            completed.setTimerHDisposable(hDisp);
+        }
+    }
+
+    private void scheduleCompletedInviteTimerG(CompletedInviteTransaction completed, long currentDelay, long t2) {
+        Disposable d = Mono.delay(Duration.ofMillis(currentDelay), timerScheduler)
+                .subscribe(tick -> {
+                    if (completed.isConfirmed() || completed.isCancelled()) {
+                        return;
+                    }
+                    LOG.debug("Timer G: Retransmitting {} response for INVITE tx {} (interval: {}ms)",
+                            completed.getResponse().getStatusCode(), completed.getTransactionKey(), currentDelay);
+                    completed.getSender().accept(completed.getResponse());
+
+                    long nextDelay = Math.min(currentDelay * 2, t2);
+                    scheduleCompletedInviteTimerG(completed, nextDelay, t2);
+                });
+        completed.setTimerGDisposable(d);
+    }
+
+    /**
+     * Handles an incoming ACK.
+     *
+     * @return {@code true} if the ACK matched a 3xx-6xx Completed/Confirmed INVITE server transaction
+     *         (absorbed by the transaction layer per RFC 3261 §17.2.1), {@code false} otherwise.
+     */
+    public boolean handleAckReceived(SipRequest ackRequest) {
+        if (ackRequest == null) return false;
+        String txKey = resolveTransactionKey(ackRequest);
+        CompletedInviteTransaction completed = completedInviteTransactions.get(txKey);
+        if (completed != null) {
+            if (completed.confirm()) {
+                completed.cancelTimerGAndH();
+                boolean isReliable = ackRequest.getTransport() != null && ackRequest.getTransport().isReliable();
+                long timerI = isReliable ? 0 : configuration.getT4Ms();
+                if (timerI <= 0) {
+                    completedInviteTransactions.remove(txKey, completed);
+                } else {
+                    Disposable iDisp = Mono.delay(Duration.ofMillis(timerI), timerScheduler)
+                            .subscribe(tick -> completedInviteTransactions.remove(txKey, completed));
+                    completed.setTimerIDisposable(iDisp);
+                }
+                LOG.debug("ACK confirmed 3xx-6xx INVITE tx {}. Timer I={}ms.", txKey, timerI);
+            }
+            return true;
+        }
+        handleAckReceived(ackRequest.getCallId());
+        return false;
     }
 
     public void handleAckReceived(String callId) {
@@ -144,40 +265,52 @@ class SipTransactionManager {
         }
     }
 
+    private static String reliableKey(String callId, long rseq) {
+        return callId + ":" + rseq;
+    }
+
     /**
-     * Validates a PRACK RAck header against any pending reliable provisional response,
+     * Validates a PRACK RAck header against any pending reliable provisional response keyed by (Call-ID, RSeq),
      * removing and cancelling the retransmission only if it matches.
      *
-     * @return {@code true} if valid (matched or no pending entry), {@code false} on RAck mismatch
+     * @return {@code true} if valid (matched or no pending entry for this Call-ID), {@code false} on RAck mismatch
      */
     public boolean acknowledgeReliableProvisional(SipRequest request, SipRequestValidator.ParsedRack parsed) {
         String callId = request.getCallId();
-        PendingReliableProvisional pendingRel = pendingReliableResponses.get(callId);
-        if (pendingRel == null) {
-            return true;
-        }
-        if (pendingRel.getRSeq() == parsed.rseq()
-                && pendingRel.getCSeqNumber() == parsed.cseqNumber()
-                && pendingRel.getCSeqMethod().equalsIgnoreCase(parsed.method())) {
-            if (pendingReliableResponses.remove(callId, pendingRel)) {
-                LOG.debug("PRACK matched reliable provisional response (RSeq={}, Call-ID: {}). Cancelling retransmissions.",
-                        parsed.rseq(), callId);
-                pendingRel.cancel();
+        String key = reliableKey(callId, parsed.rseq());
+        PendingReliableProvisional pendingRel = pendingReliableResponses.get(key);
+        if (pendingRel != null) {
+            if (pendingRel.getCSeqNumber() == parsed.cseqNumber()
+                    && pendingRel.getCSeqMethod().equalsIgnoreCase(parsed.method())) {
+                if (pendingReliableResponses.remove(key, pendingRel)) {
+                    LOG.debug("PRACK matched reliable provisional response (RSeq={}, Call-ID: {}). Cancelling retransmissions.",
+                            parsed.rseq(), callId);
+                    pendingRel.cancel();
+                }
+                return true;
             }
-            return true;
+            LOG.warn("PRACK RAck ({} {} {}) does not match pending reliable response (RSeq={}, CSeq={} {}) for Call-ID: {}",
+                    parsed.rseq(), parsed.cseqNumber(), parsed.method(),
+                    pendingRel.getRSeq(), pendingRel.getCSeqNumber(), pendingRel.getCSeqMethod(), callId);
+            metrics.requestRejected("rack_mismatch");
+            return false;
         }
-        LOG.warn("PRACK RAck ({} {} {}) does not match pending reliable response (RSeq={}, CSeq={} {}) for Call-ID: {}",
-                parsed.rseq(), parsed.cseqNumber(), parsed.method(),
-                pendingRel.getRSeq(), pendingRel.getCSeqNumber(), pendingRel.getCSeqMethod(), callId);
-        metrics.requestRejected("rack_mismatch");
-        return false;
+        if (hasPendingReliableProvisional(callId)) {
+            LOG.warn("PRACK RAck ({} {} {}) does not match any pending RSeq for Call-ID: {}",
+                    parsed.rseq(), parsed.cseqNumber(), parsed.method(), callId);
+            metrics.requestRejected("rack_mismatch");
+            return false;
+        }
+        return true;
     }
 
     public void cancelReliableProvisional(String callId) {
         if (callId == null) return;
-        PendingReliableProvisional pendingRel = pendingReliableResponses.remove(callId);
-        if (pendingRel != null) {
-            pendingRel.cancel();
+        for (Map.Entry<String, PendingReliableProvisional> entry : pendingReliableResponses.entrySet()) {
+            PendingReliableProvisional p = entry.getValue();
+            if (callId.equals(p.getCallId()) && pendingReliableResponses.remove(entry.getKey(), p)) {
+                p.cancel();
+            }
         }
     }
 
@@ -260,21 +393,16 @@ class SipTransactionManager {
             } catch (NumberFormatException ignored) {}
         }
         boolean isReliable = request.getTransport() != null && request.getTransport().isReliable();
-        if (!isReliable && configuration.isUas100relRetransmitEnabled()) {
-            startReliableProvisionalRetransmission(request, response, rseq, originalSender);
-        } else {
-            PendingReliableProvisional pending = new PendingReliableProvisional(
-                    request.getCallId(), rseq, request.getCSeqNumber(),
-                    request.getMethod() != null ? request.getMethod().name() : "INVITE",
-                    request, response, originalSender);
-            PendingReliableProvisional previous = pendingReliableResponses.put(request.getCallId(), pending);
-            if (previous != null) {
-                previous.cancel();
-            }
-        }
+        boolean retransmit = !isReliable && configuration.isUas100relRetransmitEnabled();
+        startReliableProvisionalTracking(request, response, rseq, originalSender, retransmit);
     }
 
     public void clearTimerCaches() {
+        for (CompletedInviteTransaction c : completedInviteTransactions.values()) {
+            c.cancel();
+        }
+        completedInviteTransactions.clear();
+        completedInviteOrder.clear();
         for (Pending2xxRetransmission p : pending2xxRetransmissions.values()) {
             p.cancel();
         }
@@ -284,6 +412,7 @@ class SipTransactionManager {
         }
         pendingReliableResponses.clear();
         nonInviteResponseCache.clear();
+        nonInviteCacheOrder.clear();
     }
 
     public void cancelAllPendingTimers() {
@@ -395,30 +524,57 @@ class SipTransactionManager {
     }
 
     public void startReliableProvisionalRetransmission(SipRequest request, SipResponse response, long rseq, Consumer<SipResponse> sender) {
-        String key = request.getCallId();
+        startReliableProvisionalTracking(request, response, rseq, sender, true);
+    }
+
+    private void startReliableProvisionalTracking(SipRequest request,
+                                                  SipResponse response,
+                                                  long rseq,
+                                                  Consumer<SipResponse> sender,
+                                                  boolean retransmit) {
+        String callId = request.getCallId();
+        String key = reliableKey(callId, rseq);
+        String method = request.getMethod() != null ? request.getMethod().name() : "INVITE";
         PendingReliableProvisional pending = new PendingReliableProvisional(
-                key, rseq, request.getCSeqNumber(), request.getMethod().name(), request, response, sender);
+                callId, rseq, request.getCSeqNumber(), method, request, response, sender);
         PendingReliableProvisional previous = pendingReliableResponses.put(key, pending);
         if (previous != null) {
             previous.cancel();
         }
 
-        long t1 = configuration.getT1Ms();
-        long t2 = configuration.getT2Ms();
+        if (retransmit) {
+            scheduleReliableProvisionalRetransmit(pending, configuration.getT1Ms(), configuration.getT2Ms());
+        }
+
         long timeoutDelay = configuration.getTimerBDelayMs();
+        if (timeoutDelay > 0) {
+            Disposable timeoutDisp = Mono.delay(Duration.ofMillis(timeoutDelay), timerScheduler)
+                    .subscribe(tick -> {
+                        if (pending.getPrackReceived().compareAndSet(false, true)) {
+                            LOG.warn("PRACK timeout (64*T1) for Call-ID: {} RSeq={}. No PRACK received within {}ms.",
+                                    callId, rseq, timeoutDelay);
+                            pendingReliableResponses.remove(key, pending);
+                            Disposable retr = pending.getRetransmitDisposable().getAndSet(null);
+                            if (retr != null) retr.dispose();
 
-        scheduleReliableProvisionalRetransmit(pending, t1, t2);
-
-        Disposable timeoutDisp = Mono.delay(Duration.ofMillis(timeoutDelay), timerScheduler)
-                .subscribe(tick -> {
-                    if (pending.getPrackReceived().compareAndSet(false, true)) {
-                        LOG.warn("PRACK timeout (64*T1) for Call-ID: {}. No PRACK received within {}ms.", key, timeoutDelay);
-                        pendingReliableResponses.remove(key, pending);
-                        Disposable retr = pending.getRetransmitDisposable().getAndSet(null);
-                        if (retr != null) retr.dispose();
-                    }
-                });
-        pending.setTimeoutDisposable(timeoutDisp);
+                            // RFC 3262 §3: Terminate pending INVITE with 504 Server Time-out
+                            if (request.getMethod() == SipMethod.INVITE) {
+                                PendingServerTransaction tx = pendingTransactions.get(resolveTransactionKey(request));
+                                if (tx != null && !tx.isCancelled() && tx.markFinalResponseSent()) {
+                                    removePendingTransaction(tx);
+                                    cancelReliableProvisional(callId);
+                                    SipResponse timeout504 = request.createResponse(SipStatus.SERVER_TIMEOUT);
+                                    if (response.getTo() != null && response.getTo().contains("tag=")) {
+                                        timeout504.getHeaders().setTo(response.getTo());
+                                    }
+                                    enterInviteCompletedState(request, timeout504, sender);
+                                    sender.accept(timeout504);
+                                }
+                            }
+                        }
+                    });
+            pending.setTimeoutDisposable(timeoutDisp);
+        }
     }
 
     private void scheduleReliableProvisionalRetransmit(PendingReliableProvisional pending, long currentDelay, long t2) {
@@ -516,6 +672,59 @@ class SipTransactionManager {
             if (d1 != null) d1.dispose();
             Disposable d2 = timerHDisposable.getAndSet(null);
             if (d2 != null) d2.dispose();
+        }
+    }
+
+    public static class CompletedInviteTransaction {
+        private final String transactionKey;
+        private final SipResponse response;
+        private final Consumer<SipResponse> sender;
+        private final AtomicBoolean confirmed = new AtomicBoolean(false);
+        private final AtomicBoolean cancelled = new AtomicBoolean(false);
+        private final AtomicReference<Disposable> timerGDisposable = new AtomicReference<>();
+        private final AtomicReference<Disposable> timerHDisposable = new AtomicReference<>();
+        private final AtomicReference<Disposable> timerIDisposable = new AtomicReference<>();
+
+        public CompletedInviteTransaction(String transactionKey, SipResponse response, Consumer<SipResponse> sender) {
+            this.transactionKey = transactionKey;
+            this.response = response;
+            this.sender = sender;
+        }
+
+        public String getTransactionKey() { return transactionKey; }
+        public SipResponse getResponse() { return response; }
+        public Consumer<SipResponse> getSender() { return sender; }
+        public boolean isConfirmed() { return confirmed.get(); }
+        public boolean isCancelled() { return cancelled.get(); }
+        public boolean confirm() { return confirmed.compareAndSet(false, true); }
+
+        public void setTimerGDisposable(Disposable d) {
+            Disposable prev = timerGDisposable.getAndSet(d);
+            if (prev != null) prev.dispose();
+        }
+
+        public void setTimerHDisposable(Disposable d) {
+            Disposable prev = timerHDisposable.getAndSet(d);
+            if (prev != null) prev.dispose();
+        }
+
+        public void setTimerIDisposable(Disposable d) {
+            Disposable prev = timerIDisposable.getAndSet(d);
+            if (prev != null) prev.dispose();
+        }
+
+        public void cancelTimerGAndH() {
+            Disposable g = timerGDisposable.getAndSet(null);
+            if (g != null) g.dispose();
+            Disposable h = timerHDisposable.getAndSet(null);
+            if (h != null) h.dispose();
+        }
+
+        public void cancel() {
+            cancelled.set(true);
+            cancelTimerGAndH();
+            Disposable i = timerIDisposable.getAndSet(null);
+            if (i != null) i.dispose();
         }
     }
 }
