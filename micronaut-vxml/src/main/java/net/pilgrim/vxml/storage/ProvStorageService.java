@@ -9,6 +9,7 @@ import jakarta.inject.Singleton;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
+import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
 import java.net.URLDecoder;
@@ -16,6 +17,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayDeque;
+import java.util.Deque;
 import java.util.Objects;
 import java.util.Optional;
 
@@ -101,12 +104,16 @@ public class ProvStorageService {
             rawPath = trimmed;
         }
 
-        // URL decode to catch %2e%2e, %2f, etc.
+        // URL decode first so %00, %2e%2e, %2f, etc. are all validated after decoding
         String decoded;
         try {
             decoded = URLDecoder.decode(rawPath, StandardCharsets.UTF_8);
         } catch (Exception e) {
             decoded = rawPath;
+        }
+
+        if (decoded.indexOf('\0') >= 0) {
+            throw new SecurityException("Null byte detected in URI: " + uriStr);
         }
 
         // Normalize slashes
@@ -164,13 +171,7 @@ public class ProvStorageService {
         // 2. Safe root filesystem fallback
         try {
             Path safeRoot = config.getSafeRootDirectory();
-            Path target = safeRoot.resolve(relativePath).normalize();
-
-            // Strict boundary enforcement
-            if (!target.startsWith(safeRoot)) {
-                LOG.error("Resolved path {} escapes safe root directory {}", target, safeRoot);
-                throw new SecurityException("Resolved path escapes safe root location: " + target);
-            }
+            Path target = resolveContainedPath(safeRoot, safeRoot.resolve(relativePath));
 
             if (Files.exists(target) && Files.isRegularFile(target)) {
                 byte[] bytes = Files.readAllBytes(target);
@@ -221,12 +222,7 @@ public class ProvStorageService {
         // 2. Persist to safe root directory
         try {
             Path safeRoot = config.getSafeRootDirectory();
-            Path target = safeRoot.resolve(relativePath).normalize();
-
-            if (!target.startsWith(safeRoot)) {
-                LOG.error("Resolved path {} escapes safe root directory {}", target, safeRoot);
-                throw new SecurityException("Resolved path escapes safe root location: " + target);
-            }
+            Path target = resolveContainedPath(safeRoot, safeRoot.resolve(relativePath));
 
             if (target.getParent() != null) {
                 Files.createDirectories(target.getParent());
@@ -265,19 +261,56 @@ public class ProvStorageService {
         }
 
         try {
-            String pathStr = fileUriStr.startsWith("file://") ? fileUriStr.substring(7) : fileUriStr;
-            Path resolved = Paths.get(pathStr).toAbsolutePath().normalize();
-            Path safeRoot = config.getSafeRootDirectory();
-
-            if (!resolved.startsWith(safeRoot)) {
-                LOG.error("Path traversal blocked: file:// path '{}' escapes safe root directory '{}'", fileUriStr, safeRoot);
+            String pathStr = fileUriStr.startsWith("file://") ? fileUriStr.substring(7)
+                    : fileUriStr.startsWith("file:") ? fileUriStr.substring(5) : fileUriStr;
+            if (pathStr.indexOf('\0') >= 0) {
                 return false;
             }
+            Path candidate = Paths.get(pathStr).toAbsolutePath().normalize();
+            Path safeRoot = config.getSafeRootDirectory();
+            resolveContainedPath(safeRoot, candidate);
             return true;
+        } catch (SecurityException e) {
+            LOG.error("Path traversal blocked for file:// path '{}': {}", fileUriStr, e.getMessage());
+            return false;
         } catch (Exception e) {
             LOG.warn("Invalid file:// URI format: {}", fileUriStr);
             return false;
         }
+    }
+
+    private Path resolveContainedPath(Path safeRoot, Path candidate) throws IOException {
+        Path realRoot = canonicalize(safeRoot);
+        Path realTarget = canonicalize(candidate);
+        if (!realTarget.startsWith(realRoot)) {
+            LOG.error("Resolved path {} escapes safe root directory {}", realTarget, realRoot);
+            throw new SecurityException("Resolved path escapes safe root location: " + realTarget);
+        }
+        return realTarget;
+    }
+
+    private static Path canonicalize(Path path) throws IOException {
+        Path abs = path.toAbsolutePath().normalize();
+        if (Files.exists(abs)) {
+            return abs.toRealPath();
+        }
+        if (Files.isSymbolicLink(abs)) {
+            throw new SecurityException("Dangling symlink is not permitted: " + abs);
+        }
+        Deque<Path> missingParts = new ArrayDeque<>();
+        Path cur = abs;
+        while (cur != null && !Files.exists(cur)) {
+            if (Files.isSymbolicLink(cur)) {
+                throw new SecurityException("Dangling symlink is not permitted: " + cur);
+            }
+            missingParts.addFirst(cur.getFileName());
+            cur = cur.getParent();
+        }
+        Path resolved = (cur != null) ? cur.toRealPath() : abs;
+        for (Path part : missingParts) {
+            resolved = resolved.resolve(part);
+        }
+        return resolved.normalize();
     }
 
     private String resolveKey(String relativePath) {

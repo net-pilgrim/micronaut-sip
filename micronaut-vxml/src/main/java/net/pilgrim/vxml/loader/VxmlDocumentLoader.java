@@ -123,6 +123,9 @@ public class VxmlDocumentLoader {
     }
 
     private String loadRawFromFile(String filePath) throws Exception {
+        if (filePath.indexOf('\0') >= 0) {
+            throw new SecurityException("Null byte forbidden in path: " + filePath);
+        }
         String docDir = config.getDocumentDirectory();
         if (docDir == null || docDir.isBlank()) {
             throw new SecurityException("Local VoiceXML file loading disabled");
@@ -135,17 +138,26 @@ public class VxmlDocumentLoader {
             throw new SecurityException("Path traversal forbidden: " + filePath);
         }
 
-        if (!Files.exists(path) || !Files.isRegularFile(path)) {
+        if (!Files.isDirectory(root) || !Files.exists(path)) {
+            throw new FileNotFoundException("VoiceXML file not found: " + filePath);
+        }
+
+        Path realRoot = root.toRealPath();
+        Path realPath = path.toRealPath();
+        if (!realPath.startsWith(realRoot)) {
+            throw new SecurityException("Symlink path traversal forbidden: " + filePath);
+        }
+        if (!Files.isRegularFile(realPath)) {
             throw new FileNotFoundException("VoiceXML file not found: " + filePath);
         }
 
         int maxDocSize = config.getMaxDocumentSizeBytes();
-        long size = Files.size(path);
+        long size = Files.size(realPath);
         if (size > maxDocSize) {
             throw new IllegalArgumentException("VoiceXML file exceeds maximum allowed size (" + maxDocSize + " bytes)");
         }
 
-        return Files.readString(path, StandardCharsets.UTF_8);
+        return Files.readString(realPath, StandardCharsets.UTF_8);
     }
 
     private String loadRawFromHttp(String urlString) throws Exception {

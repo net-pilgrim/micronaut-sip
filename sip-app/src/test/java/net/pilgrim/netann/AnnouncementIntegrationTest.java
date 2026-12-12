@@ -60,7 +60,7 @@ public class AnnouncementIntegrationTest {
     void testNonExistentAnnouncementReturns404() {
         InetSocketAddress serverAddress = new InetSocketAddress("127.0.0.1", server.getPort());
         SipRequest invite = SipRequest.builder(SipMethod.INVITE, "sip:annc@127.0.0.1:" + server.getPort()
-                        + ";play=file:///non/existent/announcement_test_file.wav")
+                        + ";play=classpath:/prompts/non_existent_announcement_test_file.wav")
                 .from("<sip:caller@127.0.0.1>;tag=call102")
                 .to("<sip:annc@127.0.0.1>")
                 .callId("test-annc-404-" + UUID.randomUUID())
@@ -71,6 +71,21 @@ public class AnnouncementIntegrationTest {
         assertEquals(404, response.getStatusCode(), "Unknown content must yield 404 Not Found");
         assertTrue(response.getReasonPhrase().contains("Announcement content not found"),
                 "Reason phrase should state announcement content not found");
+    }
+
+    @Test
+    void testOutsideJailFileAnnouncementReturns403() {
+        InetSocketAddress serverAddress = new InetSocketAddress("127.0.0.1", server.getPort());
+        SipRequest invite = SipRequest.builder(SipMethod.INVITE, "sip:annc@127.0.0.1:" + server.getPort()
+                        + ";play=file:///non/existent/announcement_test_file.wav")
+                .from("<sip:caller@127.0.0.1>;tag=call102b")
+                .to("<sip:annc@127.0.0.1>")
+                .callId("test-annc-403-" + UUID.randomUUID())
+                .build();
+
+        SipResponse response = client.send(invite, serverAddress).block(Duration.ofSeconds(3));
+        assertNotNull(response);
+        assertEquals(403, response.getStatusCode(), "File outside promptDirectory jail must yield 403 Forbidden");
     }
 
     @Test

@@ -62,8 +62,9 @@ class ProvStorageServiceTest {
         assertThrows(SecurityException.class, () -> storageService.extractRelativePath("prov://%2e%2e/etc/passwd"));
         assertThrows(SecurityException.class, () -> storageService.extractRelativePath("prov://%2e%2e%2f%2e%2e%2fetc%2fshadow"));
 
-        // Null byte injection
+        // Null byte injection (literal and percent-encoded)
         assertThrows(SecurityException.class, () -> storageService.extractRelativePath("prov://prompts/welcome.wav\0.png"));
+        assertThrows(SecurityException.class, () -> storageService.extractRelativePath("prov://prompts/welcome.wav%00.png"));
     }
 
     @Test
@@ -101,5 +102,18 @@ class ProvStorageServiceTest {
         byte[] audio = storageService.loadAudio("prov://missing/file.wav");
         assertNotNull(audio);
         assertEquals(0, audio.length);
+    }
+
+    @Test
+    void testSymlinkEscapeBlockedInLoadStoreAndIsFileAllowed(@TempDir Path outerDir) throws Exception {
+        Path outsideFile = outerDir.resolve("outside-secret.wav");
+        Files.write(outsideFile, new byte[]{9, 8, 7});
+        Path escapingLink = Files.createSymbolicLink(tempStorageDir.resolve("escape.wav"), outsideFile);
+
+        assertThrows(SecurityException.class, () -> storageService.loadAudio("prov://escape.wav"));
+        assertThrows(SecurityException.class, () -> storageService.storeAudio("prov://escape.wav", new byte[]{1, 2}));
+
+        config.setAllowFileProtocol(true);
+        assertFalse(storageService.isFileAllowed("file://" + escapingLink));
     }
 }

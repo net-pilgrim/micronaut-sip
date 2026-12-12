@@ -12,9 +12,12 @@ import net.pilgrim.sip.model.*;
 import net.pilgrim.sip.rtp.media.RtpMediaSession;
 import net.pilgrim.sip.transport.SipNettyServer;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
 
 import java.io.IOException;
 import java.net.InetSocketAddress;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
@@ -98,6 +101,31 @@ public class AnnouncementSecurityAndNetworkingTest {
         SecurityException ex = assertThrows(SecurityException.class, () ->
                 loader.loadAudio("/var/netann/prompts/../../etc/passwd"));
         assertTrue(ex.getMessage().contains("Path traversal"));
+    }
+
+    @Test
+    void testFileJailFailsClosedWhenPromptDirectoryMissingAndBlocksSymlinkEscape(@TempDir Path tempDir) throws Exception {
+        // 1. Default/non-existent promptDirectory must fail closed for file:///etc/passwd
+        NetannConfiguration missingDirCfg = new NetannConfiguration();
+        missingDirCfg.setPromptDirectory(tempDir.resolve("does-not-exist").toString());
+        AnnouncementAudioLoader missingLoader = new AnnouncementAudioLoader(missingDirCfg);
+        assertThrows(SecurityException.class, () -> missingLoader.loadAudio("file:///etc/passwd"));
+
+        // 2. Existing promptDirectory: allows regular file inside, blocks outside paths and symlinks escaping jail
+        Path jail = Files.createDirectory(tempDir.resolve("prompts"));
+        Path outside = tempDir.resolve("secret.pcm");
+        Files.write(outside, new byte[]{1, 2, 3, 4});
+        Path inside = jail.resolve("valid.pcm");
+        Files.write(inside, new byte[]{5, 6, 7, 8});
+        Path escapingSymlink = Files.createSymbolicLink(jail.resolve("escape.pcm"), outside);
+
+        NetannConfiguration jailCfg = new NetannConfiguration();
+        jailCfg.setPromptDirectory(jail.toString());
+        AnnouncementAudioLoader jailLoader = new AnnouncementAudioLoader(jailCfg);
+
+        assertArrayEquals(new byte[]{5, 6, 7, 8}, jailLoader.loadAudio("file://" + inside));
+        assertThrows(SecurityException.class, () -> jailLoader.loadAudio("file://" + outside));
+        assertThrows(SecurityException.class, () -> jailLoader.loadAudio("file://" + escapingSymlink));
     }
 
     @Test

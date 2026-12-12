@@ -131,7 +131,8 @@ public class AnnouncementAudioLoader implements VxmlAudioLoader {
         audioSources.put("resource", classpathSource);
 
         AudioSource fileSource = (uri) -> {
-            String pathStr = uri.startsWith("file://") ? uri.substring(7) : uri;
+            String pathStr = uri.startsWith("file://") ? uri.substring(7)
+                    : uri.startsWith("file:") ? uri.substring(5) : uri;
             return loadFileAudio(pathStr);
         };
         audioSources.put("file", fileSource);
@@ -278,33 +279,45 @@ public class AnnouncementAudioLoader implements VxmlAudioLoader {
 
 
     private byte[] loadFileAudio(String pathStr) throws FileNotFoundException, IOException {
-        if (pathStr.contains("..")) {
+        if (pathStr.indexOf('\0') >= 0 || pathStr.contains("..")) {
             throw new SecurityException("Path traversal ('..') is not permitted: " + pathStr);
         }
 
-        Path path = Path.of(pathStr).normalize();
-        if (!Files.exists(path)) {
+        // Fail closed unless promptDirectory is configured and exists on disk
+        String jailDir = config.getPromptDirectory();
+        if (jailDir == null || jailDir.isBlank()) {
+            throw new SecurityException("Local file audio loading is disabled (promptDirectory not configured)");
+        }
+        Path jailPath = Path.of(jailDir);
+        if (!Files.isDirectory(jailPath)) {
+            throw new SecurityException("Configured prompt directory does not exist: " + jailDir);
+        }
+        Path realJail = jailPath.toRealPath();
+
+        Path rawPath = Path.of(pathStr);
+        Path candidate = (rawPath.isAbsolute() ? rawPath : realJail.resolve(rawPath)).normalize();
+        if (!candidate.startsWith(realJail)) {
+            throw new SecurityException("File path '" + pathStr + "' is outside allowed prompt directory '" + jailDir + "'");
+        }
+
+        if (!Files.exists(candidate)) {
             throw new FileNotFoundException("Announcement file not found: " + pathStr);
         }
 
-        // Jail check: if promptDirectory is configured and exists, restrict paths outside
-        String jailDir = config.getPromptDirectory();
-        if (jailDir != null && !jailDir.isBlank()) {
-            Path jailPath = Path.of(jailDir).toAbsolutePath().normalize();
-            if (Files.exists(jailPath)) {
-                Path absPath = path.toAbsolutePath().normalize();
-                if (!absPath.startsWith(jailPath)) {
-                    throw new SecurityException("File path '" + pathStr + "' is outside allowed prompt directory '" + jailDir + "'");
-                }
-            }
+        Path realTarget = candidate.toRealPath();
+        if (!realTarget.startsWith(realJail)) {
+            throw new SecurityException("File path '" + pathStr + "' escapes allowed prompt directory '" + jailDir + "'");
+        }
+        if (!Files.isRegularFile(realTarget)) {
+            throw new FileNotFoundException("Announcement file not found: " + pathStr);
         }
 
-        long size = Files.size(path);
+        long size = Files.size(realTarget);
         if (size > config.getMaxAudioSizeBytes()) {
             throw new IOException("Audio file exceeds maximum allowed size (" + size + " > " + config.getMaxAudioSizeBytes() + " bytes)");
         }
 
-        try (InputStream in = Files.newInputStream(path)) {
+        try (InputStream in = Files.newInputStream(realTarget)) {
             return decodeWavOrPcm(readBoundedStream(in, config.getMaxAudioSizeBytes()));
         }
     }
