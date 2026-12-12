@@ -147,7 +147,7 @@ public class SipDispatcher implements ExecutableMethodProcessor<SipController> {
                 error -> {
                     LOG.error("Unhandled error processing SIP request: {} {}", request.getMethod(), request.getUri(), error);
                     if (request.getMethod() != SipMethod.ACK) {
-                        instrumentedSender.accept(SipResponse.serverError(request, error.getMessage()));
+                        instrumentedSender.accept(SipResponse.serverError(request, "Internal Server Error"));
                     }
                 }
         );
@@ -519,9 +519,9 @@ public class SipDispatcher implements ExecutableMethodProcessor<SipController> {
 
         LOG.error("Unhandled error processing SIP request: {} {}", request.getMethod(), request.getUri(), cause);
         if (cause instanceof IllegalArgumentException) {
-            responseSender.accept(SipResponse.badRequest(request, cause.getMessage()));
+            responseSender.accept(SipResponse.badRequest(request, "Bad Request"));
         } else {
-            responseSender.accept(SipResponse.serverError(request, cause.getMessage()));
+            responseSender.accept(SipResponse.serverError(request, "Internal Server Error"));
         }
         onComplete.run();
     }

@@ -182,4 +182,33 @@ public class SipErrorAndTryingTest {
         Thread.sleep(150);
         assertEquals(1, responses.size(), "No subsequent 100 Trying should be sent once final response emitted");
     }
+
+    @SipController
+    static class UnhandledErrorController {
+        @OnInvite("boom")
+        public SipResponse explode(SipRequest req) {
+            throw new RuntimeException("secret db password\r\nX-Injected: true");
+        }
+    }
+
+    @Test
+    void testUnhandledExceptionUsesGenericReasonPhrase() {
+        SipDispatcher dispatcher = new SipDispatcher(null, sessionManager);
+        dispatcher.registerController(new UnhandledErrorController());
+
+        SipRequest req = SipRequest.builder(SipMethod.INVITE, "sip:boom@biloxi.com")
+                .from("sip:alice@atlanta.com")
+                .to("sip:boom@biloxi.com")
+                .callId("unhandled-err-1")
+                .cseq(1, SipMethod.INVITE)
+                .via("SIP/2.0/UDP 127.0.0.1:5060;branch=z9hG4bK-boom")
+                .build();
+        req.setTransport(SipTransport.UDP);
+
+        AtomicReference<SipResponse> resp = new AtomicReference<>();
+        dispatcher.dispatch(req, resp::set);
+        assertNotNull(resp.get());
+        assertEquals(500, resp.get().getStatusCode());
+        assertEquals("Internal Server Error", resp.get().getReasonPhrase());
+    }
 }

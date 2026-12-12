@@ -98,7 +98,7 @@ public class SignallingGatewayController {
             tcapMsg = reqSerializer.decode(rawBody);
         } catch (IllegalArgumentException e) {
             LOG.warn("Failed decoding TCAP payload from INVITE for Call-ID: {}: {}", callId, e.getMessage());
-            return Mono.just(SipResponse.badRequest(request, "Malformed TCAP payload: " + e.getMessage()));
+            return Mono.just(SipResponse.badRequest(request, "Malformed TCAP payload"));
         }
 
         if (tcapMsg.getType() != TcapMessageType.TC_BEGIN) {
@@ -242,7 +242,7 @@ public class SignallingGatewayController {
         try {
             incomingMsg = serializerRegistry.resolveForRequest(request).decode(rawBody);
         } catch (IllegalArgumentException e) {
-            return Mono.just(SipResponse.badRequest(request, "Malformed TCAP payload: " + e.getMessage()));
+            return Mono.just(SipResponse.badRequest(request, "Malformed TCAP payload"));
         }
         dialogueSession.recordMessage(incomingMsg);
 
@@ -373,7 +373,7 @@ public class SignallingGatewayController {
                     : config.getDefaultApplicationContext();
             return Mono.just(messageSupport.buildTcapOkResponse(request, TcapMessage.uni(appCtx, results)));
         } catch (Exception e) {
-            return Mono.just(SipResponse.badRequest(request, "Failed processing TCAP MESSAGE: " + e.getMessage()));
+            return Mono.just(SipResponse.badRequest(request, "Failed processing TCAP MESSAGE"));
         }
     }
 

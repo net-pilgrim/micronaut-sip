@@ -46,18 +46,19 @@ public class SipDatagramCodec extends MessageToMessageCodec<DatagramPacket, SipM
 
     @Override
     protected void encode(ChannelHandlerContext ctx, SipMessage msg, List<Object> out) {
-        try {
-            InetSocketAddress recipient = msg.getRemoteAddress();
-            if (recipient == null) {
-                LOG.error("Cannot encode SIP message: recipient remote address is null");
-                return;
-            }
+        InetSocketAddress recipient = msg.getRemoteAddress();
+        if (recipient == null) {
+            LOG.error("Cannot encode SIP message: recipient remote address is null");
+            return;
+        }
 
-            ByteBuf buffer = ctx.alloc().buffer();
+        ByteBuf buffer = ctx.alloc().buffer();
+        try {
             encoder.encode(msg, buffer);
             DatagramPacket packet = new DatagramPacket(buffer, recipient);
             out.add(packet);
         } catch (Exception e) {
+            buffer.release();
             LOG.error("Failed to encode outgoing SIP message: {}", e.getMessage(), e);
         }
     }

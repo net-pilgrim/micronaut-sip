@@ -3,6 +3,7 @@ package net.pilgrim.sip.parser;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.ByteBufUtil;
 import io.netty.buffer.Unpooled;
+import net.pilgrim.sip.model.SipHeaders;
 import net.pilgrim.sip.model.SipMessage;
 import net.pilgrim.sip.model.SipRequest;
 import net.pilgrim.sip.model.SipResponse;
@@ -28,8 +29,12 @@ public class SipEncoder {
         byte[] body = message.getBody();
         int estimatedSize = 256 + (body != null ? body.length : 0);
         ByteBuf buf = Unpooled.buffer(estimatedSize);
-        encode(message, buf);
-        return ByteBufUtil.getBytes(buf);
+        try {
+            encode(message, buf);
+            return ByteBufUtil.getBytes(buf);
+        } finally {
+            buf.release();
+        }
     }
 
     public void encode(SipMessage message, ByteBuf out) {
@@ -40,44 +45,67 @@ public class SipEncoder {
         // 1. Start line
         if (message.isRequest()) {
             SipRequest req = (SipRequest) message;
+            String uri = req.getUri().toString();
+            String version = req.getSipVersion();
+            rejectCrlf(uri, "request URI");
+            rejectCrlf(version, "SIP version");
+
             ByteBufUtil.writeUtf8(out, req.getMethod().name());
             out.writeByte(' ');
-            ByteBufUtil.writeUtf8(out, req.getUri().toString());
+            ByteBufUtil.writeUtf8(out, uri);
             out.writeByte(' ');
-            ByteBufUtil.writeUtf8(out, req.getSipVersion());
+            ByteBufUtil.writeUtf8(out, version);
             out.writeBytes(CRLF);
         } else {
             SipResponse res = (SipResponse) message;
-            ByteBufUtil.writeUtf8(out, res.getSipVersion());
+            String version = res.getSipVersion();
+            String reason = res.getReasonPhrase() != null ? res.getReasonPhrase() : "";
+            rejectCrlf(version, "SIP version");
+            rejectCrlf(reason, "reason phrase");
+
+            ByteBufUtil.writeUtf8(out, version);
             out.writeByte(' ');
             ByteBufUtil.writeUtf8(out, String.valueOf(res.getStatusCode()));
             out.writeByte(' ');
-            ByteBufUtil.writeUtf8(out, res.getReasonPhrase());
+            ByteBufUtil.writeUtf8(out, reason);
             out.writeBytes(CRLF);
         }
 
-        // 2. Ensure Content-Length header is synchronized
+        // 2. Headers (emit computed Content-Length without mutating message.getHeaders())
         byte[] body = message.getBody();
         int bodyLen = (body != null) ? body.length : 0;
-        message.getHeaders().setContentLength(bodyLen);
 
-        // 3. Headers
         for (Map.Entry<String, List<String>> entry : message.getHeaders().asMap().entrySet()) {
             String headerName = entry.getKey();
+            if (SipHeaders.CONTENT_LENGTH.equalsIgnoreCase(headerName)) {
+                continue;
+            }
+            rejectCrlf(headerName, "header name");
             for (String val : entry.getValue()) {
+                rejectCrlf(val, "header value for " + headerName);
                 ByteBufUtil.writeUtf8(out, headerName);
                 out.writeBytes(COLON_SPACE);
                 ByteBufUtil.writeUtf8(out, val);
                 out.writeBytes(CRLF);
             }
         }
-
-        // 4. Header-Body separator
+        ByteBufUtil.writeUtf8(out, SipHeaders.CONTENT_LENGTH);
+        out.writeBytes(COLON_SPACE);
+        ByteBufUtil.writeUtf8(out, String.valueOf(bodyLen));
         out.writeBytes(CRLF);
 
-        // 5. Body
+        // 3. Header-Body separator
+        out.writeBytes(CRLF);
+
+        // 4. Body
         if (bodyLen > 0) {
             out.writeBytes(body);
+        }
+    }
+
+    private static void rejectCrlf(String value, String fieldName) {
+        if (value != null && (value.indexOf('\r') >= 0 || value.indexOf('\n') >= 0)) {
+            throw new IllegalArgumentException("CRLF characters are not permitted in SIP " + fieldName);
         }
     }
 
