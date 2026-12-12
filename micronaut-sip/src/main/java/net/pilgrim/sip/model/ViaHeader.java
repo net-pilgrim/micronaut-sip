@@ -36,6 +36,9 @@ public class ViaHeader {
             s = s.substring(0, commaIdx).trim();
         }
 
+        // RFC 3261 §25.1 / RFC 4475 §3.1.1.1: normalize optional LWS around '/' in sent-protocol
+        s = s.replaceFirst("^([A-Za-z0-9.+-]+)\\s*/\\s*([A-Za-z0-9.+-]+)\\s*/\\s*([A-Za-z0-9.+-]+)", "$1/$2/$3");
+
         ViaHeader via = new ViaHeader();
         int spaceIdx = s.indexOf(' ');
         if (spaceIdx == -1) {

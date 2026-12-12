@@ -2,6 +2,7 @@ package net.pilgrim.mailbox;
 
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest;
 import jakarta.inject.Inject;
+import net.pilgrim.TestAwait;
 import net.pilgrim.mailbox.controller.MailboxController;
 import net.pilgrim.mailbox.service.MailboxRecordingService;
 import net.pilgrim.mailbox.service.MailboxSession;
@@ -116,10 +117,7 @@ public class MailboxIntegrationTest {
             // Wait for session confirmation
             Optional<SipSession> sessionOpt = sessionManager.findSession(callId);
             assertTrue(sessionOpt.isPresent());
-            long confirmDeadline = System.currentTimeMillis() + 2000;
-            while (sessionOpt.get().getState() != SipSession.State.CONFIRMED && System.currentTimeMillis() < confirmDeadline) {
-                Thread.sleep(10);
-            }
+            TestAwait.awaitUntil(() -> sessionOpt.get().getState() == SipSession.State.CONFIRMED, 2000);
             assertEquals(SipSession.State.CONFIRMED, sessionOpt.get().getState());
 
             // 3. Receive prompt RTP packets from answering machine
@@ -129,14 +127,9 @@ public class MailboxIntegrationTest {
             assertTrue(promptPacket.getLength() > 12, "Received prompt packet should be valid RTP");
 
             // 4. Wait for prompt chime (400ms) and beep tone (500ms) to complete into recording phase
-            long recordDeadline = System.currentTimeMillis() + 4000;
-            while (System.currentTimeMillis() < recordDeadline) {
-                Optional<MailboxSession> mbOpt = mailboxController.findSession(callId);
-                if (mbOpt.isPresent() && mbOpt.get().isRecording()) {
-                    break;
-                }
-                Thread.sleep(20);
-            }
+            assertTrue(TestAwait.awaitUntil(
+                    () -> mailboxController.findSession(callId).map(MailboxSession::isRecording).orElse(false),
+                    4000));
 
             // 5. Send simulated voice audio packets (25 frames of 20ms = 500ms, 8000 bytes PCM)
             int seq = 100;
@@ -154,7 +147,7 @@ public class MailboxIntegrationTest {
                 byte[] packetBytes = rtp.toBytes();
                 DatagramPacket sendPacket = new DatagramPacket(packetBytes, packetBytes.length, serverRtpAddress);
                 callerRtpSocket.send(sendPacket);
-                Thread.sleep(20);
+                TestAwait.paceRtpFrame20ms();
             }
 
             // 6. Caller finishes voicemail by pressing '#' via SIP INFO (dtmfterm="true")
@@ -171,21 +164,13 @@ public class MailboxIntegrationTest {
             assertEquals("#", infoResponse.getHeaders().get("X-Received-DTMF"));
 
             // 7. Verify voicemail message is saved in object storage
-            long waitDeadline = System.currentTimeMillis() + 4000;
-            String foundKey = null;
-            while (System.currentTimeMillis() < waitDeadline) {
-                Set<String> messages = recordingService.listMessages();
-                for (String msgKey : messages) {
-                    if (msgKey.startsWith("caller/")) {
-                        foundKey = msgKey;
-                        break;
-                    }
-                }
-                if (foundKey != null) {
-                    break;
-                }
-                Thread.sleep(100);
-            }
+            TestAwait.awaitUntil(
+                    () -> recordingService.listMessages().stream().anyMatch(k -> k.startsWith("caller/")),
+                    4000);
+            String foundKey = recordingService.listMessages().stream()
+                    .filter(k -> k.startsWith("caller/"))
+                    .findFirst()
+                    .orElse(null);
 
             assertNotNull(foundKey, "Recorded voicemail must be persisted in Object Storage");
             assertTrue(foundKey.startsWith("caller/"), "Key must start with caller/");
@@ -253,14 +238,9 @@ public class MailboxIntegrationTest {
             client.sendAck(invite, ok, serverAddress).block(Duration.ofSeconds(2));
 
             // Wait for prompt and beep to finish and recording to start
-            long recordDeadline = System.currentTimeMillis() + 4000;
-            while (System.currentTimeMillis() < recordDeadline) {
-                Optional<MailboxSession> mbOpt = mailboxController.findSession(callId);
-                if (mbOpt.isPresent() && mbOpt.get().isRecording()) {
-                    break;
-                }
-                Thread.sleep(20);
-            }
+            assertTrue(TestAwait.awaitUntil(
+                    () -> mailboxController.findSession(callId).map(MailboxSession::isRecording).orElse(false),
+                    4000));
 
             // Stream audio frames
             int seq = 200;
@@ -278,7 +258,7 @@ public class MailboxIntegrationTest {
                 byte[] packetBytes = rtp.toBytes();
                 DatagramPacket sendPacket = new DatagramPacket(packetBytes, packetBytes.length, serverRtpAddress);
                 callerRtpSocket.send(sendPacket);
-                Thread.sleep(20);
+                TestAwait.paceRtpFrame20ms();
             }
 
             // Caller hangs up early with BYE instead of pressing '#'
@@ -287,21 +267,13 @@ public class MailboxIntegrationTest {
             assertEquals(200, byeResponse.getStatusCode());
 
             // Verify message captured up to hangup is saved
-            long waitDeadline = System.currentTimeMillis() + 3000;
-            String foundKey = null;
-            while (System.currentTimeMillis() < waitDeadline) {
-                Set<String> messages = recordingService.listMessages();
-                for (String msgKey : messages) {
-                    if (msgKey.startsWith("caller-hangup/")) {
-                        foundKey = msgKey;
-                        break;
-                    }
-                }
-                if (foundKey != null) {
-                    break;
-                }
-                Thread.sleep(100);
-            }
+            TestAwait.awaitUntil(
+                    () -> recordingService.listMessages().stream().anyMatch(k -> k.startsWith("caller-hangup/")),
+                    3000);
+            String foundKey = recordingService.listMessages().stream()
+                    .filter(k -> k.startsWith("caller-hangup/"))
+                    .findFirst()
+                    .orElse(null);
 
             assertNotNull(foundKey, "Audio recorded before caller hangup must be saved to Object Storage");
             assertTrue(foundKey.startsWith("caller-hangup/"), "Key must start with caller-hangup/");
@@ -357,14 +329,9 @@ public class MailboxIntegrationTest {
             client.sendAck(invite, ok, serverAddress).block(Duration.ofSeconds(2));
 
             // Wait for prompt and beep to finish and recording to start
-            long recordDeadline = System.currentTimeMillis() + 4000;
-            while (System.currentTimeMillis() < recordDeadline) {
-                Optional<MailboxSession> mbOpt = mailboxController.findSession(callId);
-                if (mbOpt.isPresent() && mbOpt.get().isRecording()) {
-                    break;
-                }
-                Thread.sleep(20);
-            }
+            assertTrue(TestAwait.awaitUntil(
+                    () -> mailboxController.findSession(callId).map(MailboxSession::isRecording).orElse(false),
+                    4000));
 
             // Stream voice audio frames
             int seq = 250;
@@ -382,7 +349,7 @@ public class MailboxIntegrationTest {
                 byte[] packetBytes = rtp.toBytes();
                 DatagramPacket sendPacket = new DatagramPacket(packetBytes, packetBytes.length, serverRtpAddress);
                 callerRtpSocket.send(sendPacket);
-                Thread.sleep(20);
+                TestAwait.paceRtpFrame20ms();
             }
 
             // Caller cancels voicemail by pressing '*' via SIP INFO
@@ -399,17 +366,12 @@ public class MailboxIntegrationTest {
             assertEquals("*", infoResponse.getHeaders().get("X-Received-DTMF"));
 
             // Wait for cancellation prompt playback and dialog completion
-            long completeDeadline = System.currentTimeMillis() + 4000;
-            while (System.currentTimeMillis() < completeDeadline) {
+            assertTrue(TestAwait.awaitUntil(() -> {
                 Optional<MailboxSession> mbOpt = mailboxController.findSession(callId);
-                if (mbOpt.isEmpty() || mbOpt.get().isCompleted()) {
-                    break;
-                }
-                Thread.sleep(50);
-            }
+                return mbOpt.isEmpty() || mbOpt.get().isCompleted();
+            }, 4000), "Cancelled mailbox session should complete");
 
             // Verify that NO message was persisted in Object Storage for caller-cancel
-            Thread.sleep(500);
             Set<String> messages = recordingService.listMessages();
             boolean foundCancelledMessage = messages.stream().anyMatch(key -> key.startsWith("caller-cancel/"));
             assertFalse(foundCancelledMessage, "Cancelled voicemail must NOT be saved in Object Storage");
@@ -457,14 +419,9 @@ public class MailboxIntegrationTest {
             client.sendAck(invite, ok, serverAddress).block(Duration.ofSeconds(2));
 
             // Wait for prompt and beep to finish and recording to start
-            long recordDeadline = System.currentTimeMillis() + 4000;
-            while (System.currentTimeMillis() < recordDeadline) {
-                Optional<MailboxSession> mbOpt = mailboxController.findSession(callId);
-                if (mbOpt.isPresent() && mbOpt.get().isRecording()) {
-                    break;
-                }
-                Thread.sleep(20);
-            }
+            assertTrue(TestAwait.awaitUntil(
+                    () -> mailboxController.findSession(callId).map(MailboxSession::isRecording).orElse(false),
+                    4000));
 
             // Stream audio frames from bob
             int seq = 300;
@@ -482,7 +439,7 @@ public class MailboxIntegrationTest {
                 byte[] packetBytes = rtp.toBytes();
                 DatagramPacket sendPacket = new DatagramPacket(packetBytes, packetBytes.length, serverRtpAddress);
                 callerRtpSocket.send(sendPacket);
-                Thread.sleep(20);
+                TestAwait.paceRtpFrame20ms();
             }
 
             // Bob finishes message with '#' DTMF via SIP INFO
@@ -498,21 +455,13 @@ public class MailboxIntegrationTest {
             assertEquals(200, infoResponse.getStatusCode());
 
             // Verify stored key format: alie/bob/tstamp.wav
-            long waitDeadline = System.currentTimeMillis() + 4000;
-            String foundKey = null;
-            while (System.currentTimeMillis() < waitDeadline) {
-                Set<String> messages = recordingService.listMessages();
-                for (String msgKey : messages) {
-                    if (msgKey.startsWith("alie/bob/")) {
-                        foundKey = msgKey;
-                        break;
-                    }
-                }
-                if (foundKey != null) {
-                    break;
-                }
-                Thread.sleep(100);
-            }
+            TestAwait.awaitUntil(
+                    () -> recordingService.listMessages().stream().anyMatch(k -> k.startsWith("alie/bob/")),
+                    4000);
+            String foundKey = recordingService.listMessages().stream()
+                    .filter(k -> k.startsWith("alie/bob/"))
+                    .findFirst()
+                    .orElse(null);
 
             assertNotNull(foundKey, "Voicemail for alie from bob must be persisted");
             assertTrue(foundKey.startsWith("alie/bob/"), "Key must be in format alie/bob/tstamp.wav");
@@ -571,14 +520,9 @@ public class MailboxIntegrationTest {
             client.sendAck(invite, ok, serverAddress).block(Duration.ofSeconds(2));
 
             // Wait for greeting recording to start
-            long recordDeadline = System.currentTimeMillis() + 4000;
-            while (System.currentTimeMillis() < recordDeadline) {
-                Optional<MailboxSession> mbOpt = mailboxController.findSession(greetingCallId);
-                if (mbOpt.isPresent() && mbOpt.get().isRecording()) {
-                    break;
-                }
-                Thread.sleep(20);
-            }
+            assertTrue(TestAwait.awaitUntil(
+                    () -> mailboxController.findSession(greetingCallId).map(MailboxSession::isRecording).orElse(false),
+                    4000));
 
             // Stream custom greeting audio
             int seq = 500;
@@ -596,7 +540,7 @@ public class MailboxIntegrationTest {
                 byte[] packetBytes = rtp.toBytes();
                 DatagramPacket sendPacket = new DatagramPacket(packetBytes, packetBytes.length, serverRtpAddress);
                 ownerRtpSocket.send(sendPacket);
-                Thread.sleep(20);
+                TestAwait.paceRtpFrame20ms();
             }
 
             // Alice finishes greeting by pressing '#' DTMF
@@ -612,13 +556,7 @@ public class MailboxIntegrationTest {
             assertEquals(200, infoResponse.getStatusCode());
 
             // Verify custom greeting is stored in object storage
-            long waitDeadline = System.currentTimeMillis() + 4000;
-            while (System.currentTimeMillis() < waitDeadline) {
-                if (recordingService.hasCustomGreeting("alice")) {
-                    break;
-                }
-                Thread.sleep(100);
-            }
+            TestAwait.awaitUntil(() -> recordingService.hasCustomGreeting("alice"), 4000);
 
             assertTrue(recordingService.hasCustomGreeting("alice"), "Custom greeting for alice must be stored");
             Optional<byte[]> greetingAudio = recordingService.retrieveGreeting("alice");
@@ -663,14 +601,9 @@ public class MailboxIntegrationTest {
             client.sendAck(invite, ok, serverAddress).block(Duration.ofSeconds(2));
 
             // Wait for recording to begin
-            long recordDeadline = System.currentTimeMillis() + 4000;
-            while (System.currentTimeMillis() < recordDeadline) {
-                Optional<MailboxSession> mbOpt = mailboxController.findSession(depositCallId);
-                if (mbOpt.isPresent() && mbOpt.get().isRecording()) {
-                    break;
-                }
-                Thread.sleep(20);
-            }
+            assertTrue(TestAwait.awaitUntil(
+                    () -> mailboxController.findSession(depositCallId).map(MailboxSession::isRecording).orElse(false),
+                    4000));
 
             // Bob streams message audio
             int seq = 600;
@@ -688,7 +621,7 @@ public class MailboxIntegrationTest {
                 byte[] packetBytes = rtp.toBytes();
                 DatagramPacket sendPacket = new DatagramPacket(packetBytes, packetBytes.length, serverRtpAddress);
                 callerRtpSocket.send(sendPacket);
-                Thread.sleep(20);
+                TestAwait.paceRtpFrame20ms();
             }
 
             // Bob finishes with '#'
@@ -704,16 +637,9 @@ public class MailboxIntegrationTest {
             assertEquals(200, infoResponse.getStatusCode());
 
             // Verify message is saved for alice from bob
-            long waitDeadline = System.currentTimeMillis() + 4000;
-            String foundMsgKey = null;
-            while (System.currentTimeMillis() < waitDeadline) {
-                var msgs = recordingService.listMessagesForOwner("alice");
-                if (!msgs.isEmpty()) {
-                    foundMsgKey = msgs.get(0).key();
-                    break;
-                }
-                Thread.sleep(100);
-            }
+            TestAwait.awaitUntil(() -> !recordingService.listMessagesForOwner("alice").isEmpty(), 4000);
+            var msgs = recordingService.listMessagesForOwner("alice");
+            String foundMsgKey = msgs.isEmpty() ? null : msgs.get(0).key();
 
             assertNotNull(foundMsgKey, "Message from bob for alice must be present");
             assertTrue(foundMsgKey.startsWith("alice/bob/"));
@@ -774,14 +700,9 @@ public class MailboxIntegrationTest {
                     client.sendAck(invite, ok, serverAddress).block(Duration.ofSeconds(5));
 
                     // Wait for recording to begin
-                    long deadline = System.currentTimeMillis() + 8000;
-                    while (System.currentTimeMillis() < deadline) {
-                        Optional<MailboxSession> mbOpt = mailboxController.findSession(callId);
-                        if (mbOpt.isPresent() && mbOpt.get().isRecording()) {
-                            break;
-                        }
-                        Thread.sleep(30);
-                    }
+                    TestAwait.awaitUntil(
+                            () -> mailboxController.findSession(callId).map(MailboxSession::isRecording).orElse(false),
+                            8000);
 
                     // Stream voice packets (20 frames of 20ms = 400ms)
                     int seq = 100 + index * 50;
@@ -799,7 +720,7 @@ public class MailboxIntegrationTest {
                         byte[] packetBytes = rtp.toBytes();
                         DatagramPacket sendPacket = new DatagramPacket(packetBytes, packetBytes.length, serverRtpAddress);
                         callerRtpSocket.send(sendPacket);
-                        Thread.sleep(20);
+                        TestAwait.paceRtpFrame20ms();
                     }
 
                     // Finish message with '#' via SIP INFO
@@ -826,15 +747,11 @@ public class MailboxIntegrationTest {
         executor.shutdown();
 
         // Verify that all 10 messages were stored
-        long deadline = System.currentTimeMillis() + 10000;
-        while (System.currentTimeMillis() < deadline) {
-            Set<String> allMsgs = recordingService.listMessages();
-            long count = allMsgs.stream().filter(k -> k.endsWith(".wav") && !k.endsWith("greeting.wav")).count();
-            if (count >= concurrentCount) {
-                break;
-            }
-            Thread.sleep(100);
-        }
+        TestAwait.awaitUntil(
+                () -> recordingService.listMessages().stream()
+                        .filter(k -> k.endsWith(".wav") && !k.endsWith("greeting.wav"))
+                        .count() >= concurrentCount,
+                10000);
 
         Set<String> messages = recordingService.listMessages();
         long savedVoicemails = messages.stream().filter(k -> k.endsWith(".wav") && !k.endsWith("greeting.wav")).count();
@@ -890,14 +807,9 @@ public class MailboxIntegrationTest {
                     client.sendAck(invite, ok, serverAddress).block(Duration.ofSeconds(10));
 
                     // Wait for recording to begin
-                    long deadline = System.currentTimeMillis() + 15000;
-                    while (System.currentTimeMillis() < deadline) {
-                        Optional<MailboxSession> mbOpt = mailboxController.findSession(callId);
-                        if (mbOpt.isPresent() && mbOpt.get().isRecording()) {
-                            break;
-                        }
-                        Thread.sleep(30);
-                    }
+                    TestAwait.awaitUntil(
+                            () -> mailboxController.findSession(callId).map(MailboxSession::isRecording).orElse(false),
+                            15000);
 
                     // Stream voice packets (20 frames of 20ms = 400ms at 300 Hz pure voice tone)
                     int seq = 100 + index * 50;
@@ -918,7 +830,7 @@ public class MailboxIntegrationTest {
                         byte[] packetBytes = rtp.toBytes();
                         DatagramPacket sendPacket = new DatagramPacket(packetBytes, packetBytes.length, serverRtpAddress);
                         callerRtpSocket.send(sendPacket);
-                        Thread.sleep(20);
+                        TestAwait.paceRtpFrame20ms();
                     }
 
                     // Finish message with '#' via SIP INFO
@@ -945,15 +857,11 @@ public class MailboxIntegrationTest {
         executor.shutdown();
 
         // Verify that all 100 messages were stored
-        long deadline = System.currentTimeMillis() + 20000;
-        while (System.currentTimeMillis() < deadline) {
-            Set<String> allMsgs = recordingService.listMessages();
-            long count = allMsgs.stream().filter(k -> k.contains("c100caller") && k.endsWith(".wav")).count();
-            if (count >= concurrentCount) {
-                break;
-            }
-            Thread.sleep(100);
-        }
+        TestAwait.awaitUntil(
+                () -> recordingService.listMessages().stream()
+                        .filter(k -> k.contains("c100caller") && k.endsWith(".wav"))
+                        .count() >= concurrentCount,
+                20000);
 
         Set<String> messages = recordingService.listMessages();
         long savedVoicemails = messages.stream().filter(k -> k.contains("c100caller") && k.endsWith(".wav")).count();

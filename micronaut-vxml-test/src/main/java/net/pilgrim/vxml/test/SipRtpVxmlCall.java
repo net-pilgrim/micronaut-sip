@@ -193,6 +193,9 @@ public final class SipRtpVxmlCall implements AutoCloseable {
         }
         int frameBytes = VirtualVxmlMedia.FRAME_BYTES;
         for (int offset = 0; offset < pcm16Le.length; offset += frameBytes) {
+            if (offset > 0) {
+                java.util.concurrent.locks.LockSupport.parkNanos(java.util.concurrent.TimeUnit.MILLISECONDS.toNanos(20));
+            }
             int len = Math.min(frameBytes, pcm16Le.length - offset);
             byte[] slice = Arrays.copyOfRange(pcm16Le, offset, offset + len);
             byte[] payload = codec.encodePcm16Le(slice);
@@ -332,6 +335,7 @@ public final class SipRtpVxmlCall implements AutoCloseable {
         private final String voicexmlUri;
         private String callId = "vxml-wire-" + UUID.randomUUID();
         private String userPart = "dialog";
+        private String localHost = "127.0.0.1";
 
         Builder(ReactiveSipClient sipClient, InetSocketAddress sipServer, String voicexmlUri) {
             this.sipClient = Objects.requireNonNull(sipClient, "sipClient");
@@ -341,17 +345,21 @@ public final class SipRtpVxmlCall implements AutoCloseable {
 
         public Builder withCallId(String callId) { this.callId = callId; return this; }
         public Builder withUserPart(String userPart) { this.userPart = userPart; return this; }
+        public Builder withLocalHost(String localHost) {
+            if (localHost != null && !localHost.isBlank()) this.localHost = localHost;
+            return this;
+        }
 
         public SipRtpVxmlCall connect() throws IOException {
-            DatagramSocket socket = new DatagramSocket(0, InetAddress.getByName("127.0.0.1"));
+            DatagramSocket socket = new DatagramSocket(0, InetAddress.getByName(localHost));
             socket.setSoTimeout(100);
             int localPort = socket.getLocalPort();
 
             String sdpOffer = """
                     v=0
-                    o=VxmlPlaywright 1000 1000 IN IP4 127.0.0.1
+                    o=VxmlPlaywright 1000 1000 IN IP4 %s
                     s=VxmlPlaywright
-                    c=IN IP4 127.0.0.1
+                    c=IN IP4 %s
                     t=0 0
                     m=audio %d RTP/AVP 0 8 101
                     a=rtpmap:0 PCMU/8000
@@ -359,12 +367,12 @@ public final class SipRtpVxmlCall implements AutoCloseable {
                     a=rtpmap:101 telephone-event/8000
                     a=fmtp:101 0-15
                     a=sendrecv
-                    """.formatted(localPort);
+                    """.formatted(localHost, localHost, localPort);
 
             String requestUri = "sip:" + userPart + "@" + sipServer.getHostString() + ":" + sipServer.getPort()
                     + ";voicexml=" + voicexmlUri;
             SipRequest invite = SipRequest.builder(SipMethod.INVITE, requestUri)
-                    .from("<sip:playwright@127.0.0.1>;tag=pw-" + UUID.randomUUID().toString().substring(0, 8))
+                    .from("<sip:playwright@" + localHost + ">;tag=pw-" + UUID.randomUUID().toString().substring(0, 8))
                     .to("<sip:" + userPart + "@" + sipServer.getHostString() + ">")
                     .callId(callId)
                     .contentType("application/sdp")

@@ -2,6 +2,7 @@ package net.pilgrim.vxml.test;
 
 import net.pilgrim.vxml.speech.AsrClient;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -88,7 +89,8 @@ public final class OpenAiCompatibleAsrClient implements AsrClient {
         if (pcmAudio == null || pcmAudio.length == 0) {
             return Mono.just("");
         }
-        return Mono.fromCallable(() -> transcribeBlocking(pcmAudio, grammar));
+        return Mono.fromCallable(() -> transcribeBlocking(pcmAudio, grammar))
+                .subscribeOn(Schedulers.boundedElastic());
     }
 
     private String transcribeBlocking(byte[] pcmAudio, String grammar) throws IOException, InterruptedException {

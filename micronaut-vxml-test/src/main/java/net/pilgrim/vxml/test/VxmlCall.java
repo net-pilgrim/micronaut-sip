@@ -245,11 +245,11 @@ public final class VxmlCall {
     private static java.util.Set<String> tokenize(String text) {
         if (text == null || text.isBlank()) return java.util.Set.of();
         String cleaned = text.toLowerCase(java.util.Locale.ROOT)
-                .replaceAll("[^a-z0-9\s]", " ")
+                .replaceAll("[^a-z0-9\\s]", " ")
                 .trim();
         if (cleaned.isEmpty()) return java.util.Set.of();
         java.util.Set<String> out = new java.util.HashSet<>();
-        for (String tok : cleaned.split("\s+")) {
+        for (String tok : cleaned.split("\\s+")) {
             out.add(normalizeDigitWord(tok));
         }
         return out;

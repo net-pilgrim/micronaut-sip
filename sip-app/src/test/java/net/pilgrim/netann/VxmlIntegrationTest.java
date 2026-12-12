@@ -2,6 +2,7 @@ package net.pilgrim.netann;
 
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest;
 import jakarta.inject.Inject;
+import net.pilgrim.TestAwait;
 import net.pilgrim.netann.controller.AnnouncementController;
 import net.pilgrim.netann.controller.VxmlController;
 import net.pilgrim.sip.client.ReactiveSipClient;
@@ -115,10 +116,7 @@ public class VxmlIntegrationTest {
             // Verify session is confirmed
             Optional<SipSession> sessionOpt = sessionManager.findSession(callId);
             assertTrue(sessionOpt.isPresent());
-            long confirmDeadline = System.currentTimeMillis() + 2000;
-            while (sessionOpt.get().getState() != SipSession.State.CONFIRMED && System.currentTimeMillis() < confirmDeadline) {
-                Thread.sleep(10);
-            }
+            TestAwait.awaitUntil(() -> sessionOpt.get().getState() == SipSession.State.CONFIRMED, 2000);
             assertEquals(SipSession.State.CONFIRMED, sessionOpt.get().getState());
 
             // 3. Receive RTP prompt packets emitted by the VXML interpreter
@@ -178,12 +176,7 @@ public class VxmlIntegrationTest {
         assertEquals(200, ok.getStatusCode());
 
         client.sendAck(invite, ok, serverAddress).block(Duration.ofSeconds(2));
-        long sessionDeadline = System.currentTimeMillis() + 2000;
-        while (!vxmlController.getActiveSessions().containsKey(callId) && System.currentTimeMillis() < sessionDeadline) {
-            try {
-                Thread.sleep(10);
-            } catch (InterruptedException ignored) {}
-        }
+        TestAwait.awaitUntil(() -> vxmlController.getActiveSessions().containsKey(callId), 2000);
         assertTrue(vxmlController.getActiveSessions().containsKey(callId));
 
         // Client hangs up early with BYE
@@ -228,12 +221,7 @@ public class VxmlIntegrationTest {
         assertTrue(ok.getContact().contains("vxml"));
 
         client.sendAck(invite, ok, serverAddress).block(Duration.ofSeconds(2));
-        long sessionDeadline = System.currentTimeMillis() + 2000;
-        while (!vxmlController.getActiveSessions().containsKey(callId) && System.currentTimeMillis() < sessionDeadline) {
-            try {
-                Thread.sleep(10);
-            } catch (InterruptedException ignored) {}
-        }
+        TestAwait.awaitUntil(() -> vxmlController.getActiveSessions().containsKey(callId), 2000);
         assertTrue(vxmlController.getActiveSessions().containsKey(callId));
 
         SipResponse byeResponse = client.sendBye(invite, ok, serverAddress).block(Duration.ofSeconds(3));
@@ -272,12 +260,7 @@ public class VxmlIntegrationTest {
         assertTrue(ok.getContact().contains("annc"), "Announcement service must advertise sip:annc@");
 
         client.sendAck(invite, ok, serverAddress).block(Duration.ofSeconds(2));
-        long playerDeadline = System.currentTimeMillis() + 2000;
-        while (!announcementController.getActivePlayers().containsKey(callId) && System.currentTimeMillis() < playerDeadline) {
-            try {
-                Thread.sleep(10);
-            } catch (InterruptedException ignored) {}
-        }
+        TestAwait.awaitUntil(() -> announcementController.getActivePlayers().containsKey(callId), 2000);
         assertTrue(announcementController.getActivePlayers().containsKey(callId), "AnnouncementController must handle annc");
 
         SipResponse bye = client.sendBye(invite, ok, serverAddress).block(Duration.ofSeconds(3));

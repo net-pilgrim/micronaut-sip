@@ -1,5 +1,6 @@
 package net.pilgrim.sip;
 
+import net.pilgrim.TestAwait;
 import net.pilgrim.sip.client.ReactiveSipClient;
 import net.pilgrim.sip.dtmf.DtmfSignal;
 import net.pilgrim.sip.model.SipHeaders;
@@ -136,12 +137,7 @@ class SipIntegrationTest {
         Optional<SipSession> sessionOpt = sessionManager.findSession(callId);
         assertTrue(sessionOpt.isPresent());
 
-        long deadline = System.currentTimeMillis() + 2000;
-        while (sessionOpt.get().getState() != SipSession.State.CONFIRMED && System.currentTimeMillis() < deadline) {
-            try {
-                Thread.sleep(20);
-            } catch (InterruptedException ignored) {}
-        }
+        assertTrue(TestAwait.awaitUntil(() -> sessionOpt.get().getState() == SipSession.State.CONFIRMED, 2000));
         assertEquals(SipSession.State.CONFIRMED, sessionOpt.get().getState());
 
         // 3. Send BYE
@@ -365,12 +361,7 @@ class SipIntegrationTest {
         assertTrue(sessionOpt.isPresent());
         SipSession session = sessionOpt.get();
 
-        long deadline = System.currentTimeMillis() + 2000;
-        while (session.getState() != SipSession.State.CONFIRMED && System.currentTimeMillis() < deadline) {
-            try {
-                Thread.sleep(20);
-            } catch (InterruptedException ignored) {}
-        }
+        assertTrue(TestAwait.awaitUntil(() -> session.getState() == SipSession.State.CONFIRMED, 2000));
         assertEquals(SipSession.State.CONFIRMED, session.getState());
         assertEquals(ackSdpAnswer, session.getAttribute("sdpAnswer"));
         assertEquals(Boolean.FALSE, session.getAttribute("awaitingAckSdpAnswer"));
@@ -755,8 +746,8 @@ class SipIntegrationTest {
                 .build();
         client.sendOneWay(ack, serverAddress);
 
-        Thread.sleep(100);
-        assertFalse(dispatcher.hasPending2xxRetransmission(callId), "Timer G and H must be cancelled upon ACK receipt");
+        assertTrue(TestAwait.awaitUntil(() -> !dispatcher.hasPending2xxRetransmission(callId), 2000),
+                "Timer G and H must be cancelled upon ACK receipt");
     }
 
     @Test
@@ -765,9 +756,11 @@ class SipIntegrationTest {
         String callId = "drop-ack-" + UUID.randomUUID();
 
         AtomicInteger ackArrivals = new AtomicInteger(0);
+        CountDownLatch firstAckDropped = new CountDownLatch(1);
         net.pilgrim.sip.filter.SipServerFilter dropFirstAck = (req, chain) -> {
             if (req.getMethod() == SipMethod.ACK && callId.equals(req.getCallId())) {
                 if (ackArrivals.incrementAndGet() == 1) {
+                    firstAckDropped.countDown();
                     // Simulate dropped first ACK
                     return Flux.empty();
                 }
@@ -801,14 +794,14 @@ class SipIntegrationTest {
                     .build();
             client.sendOneWay(ack1, serverAddress);
 
-            Thread.sleep(100);
+            assertTrue(firstAckDropped.await(2, TimeUnit.SECONDS), "First ACK should reach filter and be dropped");
             // Since first ACK was dropped, Timer G must still be pending
             assertTrue(dispatcher.hasPending2xxRetransmission(callId), "Server must still have pending 2xx retransmission waiting for ACK");
 
             // Second ACK arrives (retransmitted)
             client.sendOneWay(ack1, serverAddress);
-            Thread.sleep(100);
-            assertFalse(dispatcher.hasPending2xxRetransmission(callId), "Pending retransmission cleared once ACK reaches server");
+            assertTrue(TestAwait.awaitUntil(() -> !dispatcher.hasPending2xxRetransmission(callId), 2000),
+                    "Pending retransmission cleared once ACK reaches server");
             assertEquals(2, ackArrivals.get(), "Server received 2 ACKs (1 dropped + 1 accepted)");
         } finally {
             dispatcher.removeFilter(dropFirstAck);
@@ -976,10 +969,7 @@ class SipIntegrationTest {
 
             // 4. Send ACK to confirm dialog
             client.sendAck(invite, ok, serverAddress).block(Duration.ofSeconds(2));
-            long deadline = System.currentTimeMillis() + 2000;
-            while (sessionOpt.get().getState() != SipSession.State.CONFIRMED && System.currentTimeMillis() < deadline) {
-                Thread.sleep(20);
-            }
+            assertTrue(TestAwait.awaitUntil(() -> sessionOpt.get().getState() == SipSession.State.CONFIRMED, 2000));
             assertEquals(SipSession.State.CONFIRMED, sessionOpt.get().getState());
 
             // 5. Teardown via BYE

@@ -2,6 +2,7 @@ package net.pilgrim.netann;
 
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest;
 import jakarta.inject.Inject;
+import net.pilgrim.TestAwait;
 import net.pilgrim.netann.controller.AnnouncementController;
 import net.pilgrim.sip.client.ReactiveSipClient;
 import net.pilgrim.sip.model.*;
@@ -148,10 +149,7 @@ public class AnnouncementIntegrationTest {
             // Verify session is CONFIRMED (polling for async UDP datagram reception)
             Optional<SipSession> sessionOpt = sessionManager.findSession(callId);
             assertTrue(sessionOpt.isPresent());
-            long confirmDeadline = System.currentTimeMillis() + 2000;
-            while (sessionOpt.get().getState() != SipSession.State.CONFIRMED && System.currentTimeMillis() < confirmDeadline) {
-                Thread.sleep(10);
-            }
+            TestAwait.awaitUntil(() -> sessionOpt.get().getState() == SipSession.State.CONFIRMED, 2000);
             assertEquals(SipSession.State.CONFIRMED, sessionOpt.get().getState());
 
             // 3. Receive RTP packets on client's RTP port
@@ -249,12 +247,7 @@ public class AnnouncementIntegrationTest {
         assertEquals(200, ok.getStatusCode());
 
         client.sendAck(invite, ok, serverAddress).block(Duration.ofSeconds(2));
-        long playerDeadline = System.currentTimeMillis() + 2000;
-        while (!controller.getActivePlayers().containsKey(callId) && System.currentTimeMillis() < playerDeadline) {
-            try {
-                Thread.sleep(10);
-            } catch (InterruptedException ignored) {}
-        }
+        TestAwait.awaitUntil(() -> controller.getActivePlayers().containsKey(callId), 2000);
         assertTrue(controller.getActivePlayers().containsKey(callId));
 
         // Client hangs up early with BYE
@@ -353,10 +346,7 @@ public class AnnouncementIntegrationTest {
             // Wait briefly for server to finalize termination
             Optional<SipSession> sessionOpt = sessionManager.findSession(callId);
             assertTrue(sessionOpt.isPresent());
-            long deadline = System.currentTimeMillis() + 1000;
-            while (sessionOpt.get().getState() != SipSession.State.TERMINATED && System.currentTimeMillis() < deadline) {
-                Thread.sleep(10);
-            }
+            TestAwait.awaitUntil(() -> sessionOpt.get().getState() == SipSession.State.TERMINATED, 1000);
             assertEquals(SipSession.State.TERMINATED, sessionOpt.get().getState());
         }
     }

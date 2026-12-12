@@ -47,6 +47,13 @@ Feature: CallController Integration Testing
     Then "Alice" receives "200 OK" within 3 seconds
     Then "Bob" receives "200 OK" within 3 seconds
 
+    When "Alice" sends an ACK to "user1"
+    When "Bob" sends an ACK to "user2"
+    When "Alice" sends a BYE to "user1"
+    When "Bob" sends a BYE to "user2"
+    Then "Alice" receives "200 OK" within 2 seconds
+    Then "Bob" receives "200 OK" within 2 seconds
+
   Scenario: CANCEL request aborts pending INVITE
     Given the SIP server is running
     And a SIP endpoint "Alice"
@@ -60,3 +67,17 @@ Feature: CallController Integration Testing
     When "Alice" sends a "CANCEL" to "bob"
     Then "Alice" receives "200 OK" within 1 second
     And "Alice" receives "487 Request Terminated" within 2 seconds
+
+  Scenario: Reliable provisional response (100rel / PRACK) against server
+    Given the SIP server is running
+    And a SIP endpoint "Alice"
+
+    When "Alice" sends an "INVITE" to "bob" with headers:
+      | Header-Name | Value  |
+      | Require     | 100rel |
+
+    Then "Alice" receives "180 Ringing" within 2 seconds
+    And header "Require" contains parameter "100rel"
+    When "Alice" sends PRACK acknowledging the provisional response to "bob"
+    Then "Alice" receives "200 OK" within 2 seconds
+    And "Alice" receives "200 OK" within 3 seconds

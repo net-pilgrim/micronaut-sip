@@ -166,19 +166,29 @@ public class SipStepDefinitions {
         SipMethod method = SipMethod.valueOf(methodName.trim().toUpperCase());
 
         // For INVITE requests, generate a unique Call-ID per actor to support concurrent calls
-        // For in-dialog methods (ACK, BYE, etc.), use the Call-ID from the actor's last INVITE
-        String callId;
-        if (method == SipMethod.INVITE) {
-            callId = UUID.randomUUID().toString() + "@" + sender.getName() + ".sip-bdd.local";
+        // For CANCEL, copy Call-ID, CSeq number, From, To, and topmost Via from the actor's INVITE (RFC 3261 §9.1)
+        SipRequest.Builder builder;
+        if (method == SipMethod.CANCEL && sender.getLastSentInvite() != null) {
+            SipRequest origInvite = sender.getLastSentInvite();
+            builder = SipRequest.builder(SipMethod.CANCEL, origInvite.getUri().toString())
+                    .from(origInvite.getFrom())
+                    .to(origInvite.getTo())
+                    .callId(origInvite.getCallId())
+                    .cseq(origInvite.getCSeqNumber(), SipMethod.CANCEL)
+                    .contact(sender.getContactHeader());
+            if (origInvite.getVia() != null) {
+                builder.via(origInvite.getVia());
+            }
         } else {
-            callId = sender.getLastCallId() != null ? sender.getLastCallId() : context.getOrCreateCallId();
+            String callId = (method == SipMethod.INVITE)
+                    ? UUID.randomUUID() + "@" + sender.getName() + ".sip-bdd.local"
+                    : (sender.getLastCallId() != null ? sender.getLastCallId() : context.getOrCreateCallId());
+            builder = SipRequest.builder(method, targetUri)
+                    .from("<" + sender.getSipUri() + ">")
+                    .to("<" + targetUri + ">")
+                    .callId(callId)
+                    .contact(sender.getContactHeader());
         }
-
-        SipRequest.Builder builder = SipRequest.builder(method, targetUri)
-                .from("<" + sender.getSipUri() + ">")
-                .to("<" + targetUri + ">")
-                .callId(callId)
-                .contact(sender.getContactHeader());
 
         if (headers != null) {
             for (Map<String, String> row : headers) {
@@ -268,9 +278,11 @@ public class SipStepDefinitions {
         if (recipient != null) {
             sender.sendAck(recipient);
         } else {
-            // Sending ACK to SUT - construct ACK from the dialog context
-            SipRequest orig = context.getLastRequest();
-            SipResponse resp = (SipResponse) context.getLastReceivedMessage();
+            // Sending ACK to SUT - use per-actor state to keep concurrent actors isolated
+            SipRequest orig = sender.getLastSentInvite() != null ? sender.getLastSentInvite() : context.getLastRequest();
+            SipResponse resp = sender.getLastReceivedResponse() != null
+                    ? sender.getLastReceivedResponse()
+                    : (context.getLastReceivedMessage() instanceof SipResponse r ? r : null);
 
             if (orig == null) {
                 throw new IllegalStateException("Cannot send ACK: no prior INVITE found");
@@ -308,9 +320,11 @@ public class SipStepDefinitions {
         if (recipient != null) {
             sender.sendBye(recipient);
         } else {
-            // Sending BYE to SUT - construct BYE from the dialog context
-            SipRequest orig = context.getLastRequest();
-            SipResponse resp = (SipResponse) context.getLastReceivedMessage();
+            // Sending BYE to SUT - use per-actor state to keep concurrent actors isolated
+            SipRequest orig = sender.getLastSentInvite() != null ? sender.getLastSentInvite() : context.getLastRequest();
+            SipResponse resp = sender.getLastReceivedResponse() != null
+                    ? sender.getLastReceivedResponse()
+                    : (context.getLastReceivedMessage() instanceof SipResponse r ? r : null);
 
             if (orig == null) {
                 throw new IllegalStateException("Cannot send BYE: no active dialog or INVITE found");
@@ -342,8 +356,27 @@ public class SipStepDefinitions {
     @When("{string} sends PRACK acknowledging the provisional response to {string}")
     public void sendsPrack(String senderName, String recipientName) {
         VirtualUserAgent sender = context.requireActor(senderName);
-        VirtualUserAgent recipient = context.requireActor(recipientName);
-        sender.sendPrack(recipient);
+        VirtualUserAgent recipient = context.getActor(recipientName);
+        if (recipient != null) {
+            sender.sendPrack(recipient);
+            return;
+        }
+        SipRequest orig = sender.getLastSentInvite() != null ? sender.getLastSentInvite() : context.getLastRequest();
+        SipResponse prov = sender.getLastReceivedProvisional() != null ? sender.getLastReceivedProvisional() : sender.getLastReceivedResponse();
+        if (orig == null || prov == null) {
+            throw new IllegalStateException("Cannot send PRACK to SUT: missing original INVITE or provisional response");
+        }
+        InetSocketAddress dest = prov.getRemoteAddress() != null ? prov.getRemoteAddress() : context.getSutAddress();
+        String rseq = prov.getHeaders().get("RSeq");
+        if (rseq == null) rseq = "1";
+        SipRequest prack = SipRequest.builder(SipMethod.PRACK, orig.getUri().toString())
+                .from(orig.getFrom())
+                .to(prov.getTo() != null ? prov.getTo() : orig.getTo())
+                .callId(orig.getCallId())
+                .header("RAck", rseq.trim() + " " + orig.getCSeqNumber() + " " + orig.getMethod().name())
+                .contact(sender.getContactHeader())
+                .build();
+        sender.sendRequest(prack, dest, recipientName);
     }
 
     @When("{string} retries the last request with valid digest credentials")

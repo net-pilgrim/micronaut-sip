@@ -250,4 +250,10 @@ class VxmlPlaywrightTest {
                 .expectHeard("balance is zero")
                 .expectExit();
     }
+
+    @Test
+    void testWordOverlapHandlesWhitespacePunctuationAndDigits() {
+        assertEquals(1.0, VxmlCall.wordOverlap("press 1 for sales", "Press\tone,\nfor   sales!"));
+        assertEquals(0.5, VxmlCall.wordOverlap("hello world", "hello\tthere"));
+    }
 }

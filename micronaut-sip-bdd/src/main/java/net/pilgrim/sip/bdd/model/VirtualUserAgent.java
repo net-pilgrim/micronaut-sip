@@ -50,6 +50,7 @@ public class VirtualUserAgent implements Closeable {
     private volatile SipRequest lastReceivedRequest;
     private volatile SipRequest lastSentRequest;
     private volatile SipResponse lastReceivedProvisional;
+    private volatile SipResponse lastReceivedResponse;
 
     public VirtualUserAgent(String name,
                             String sipUri,
@@ -318,6 +319,7 @@ public class VirtualUserAgent implements Closeable {
                 dialogState = DialogState.TERMINATED;
             }
         } else if (message instanceof SipResponse resp) {
+            this.lastReceivedResponse = resp;
             if (resp.getTo() != null && resp.getTo().contains("tag=")) {
                 int tagIdx = resp.getTo().indexOf("tag=");
                 this.remoteTag = resp.getTo().substring(tagIdx + 4).split(";")[0].trim();
@@ -401,6 +403,18 @@ public class VirtualUserAgent implements Closeable {
 
     public SipRequest getLastSentRequest() {
         return lastSentRequest;
+    }
+
+    public SipRequest getLastSentInvite() {
+        return lastSentInvite;
+    }
+
+    public SipResponse getLastReceivedResponse() {
+        return lastReceivedResponse;
+    }
+
+    public SipResponse getLastReceivedProvisional() {
+        return lastReceivedProvisional;
     }
 
     public String getLastCallId() {

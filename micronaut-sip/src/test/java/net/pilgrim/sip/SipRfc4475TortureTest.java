@@ -48,6 +48,11 @@ class SipRfc4475TortureTest {
         assertEquals("sip:foo@example.com", req.getUri().toString());
         assertEquals("call-id-12345@example.com", req.getCallId());
         assertEquals(0, req.getContentLength());
+
+        ViaHeader topVia = ViaHeader.parse(req.getVia());
+        assertEquals("SIP/2.0/UDP", topVia.getProtocol());
+        assertEquals("first.example.com", topVia.getHost());
+        assertEquals("z9hG4bK-foo", topVia.getBranch());
     }
 
     @Test

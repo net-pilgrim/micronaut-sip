@@ -1,5 +1,6 @@
 package net.pilgrim.sip;
 
+import net.pilgrim.TestAwait;
 import net.pilgrim.sip.client.ReactiveSipClient;
 import net.pilgrim.sip.dtmf.DtmfSignal;
 import net.pilgrim.sip.model.SipHeaders;
@@ -96,12 +97,7 @@ class SipTcpIntegrationTest {
         Optional<SipSession> sessionOpt = sessionManager.findSession(callId);
         assertTrue(sessionOpt.isPresent());
 
-        long deadline = System.currentTimeMillis() + 2000;
-        while (sessionOpt.get().getState() != SipSession.State.CONFIRMED && System.currentTimeMillis() < deadline) {
-            try {
-                Thread.sleep(20);
-            } catch (InterruptedException ignored) {}
-        }
+        TestAwait.awaitUntil(() -> sessionOpt.get().getState() == SipSession.State.CONFIRMED, 2000);
         assertEquals(SipSession.State.CONFIRMED, sessionOpt.get().getState());
 
         // 3. Send BYE over TCP
@@ -264,12 +260,7 @@ class SipTcpIntegrationTest {
         Optional<SipSession> sessionOpt = sessionManager.findSession(callId);
         assertTrue(sessionOpt.isPresent());
         SipSession session = sessionOpt.get();
-        long deadline = System.currentTimeMillis() + 2000;
-        while (session.getState() != SipSession.State.CONFIRMED && System.currentTimeMillis() < deadline) {
-            try {
-                Thread.sleep(20);
-            } catch (InterruptedException ignored) {}
-        }
+        TestAwait.awaitUntil(() -> session.getState() == SipSession.State.CONFIRMED, 2000);
         assertEquals(SipSession.State.CONFIRMED, session.getState());
         assertEquals(ackSdpAnswer, session.getAttribute("sdpAnswer"));
         assertEquals(Boolean.FALSE, session.getAttribute("awaitingAckSdpAnswer"));

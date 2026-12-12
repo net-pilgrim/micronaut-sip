@@ -2,6 +2,7 @@ package net.pilgrim.controller;
 
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest;
 import jakarta.inject.Inject;
+import net.pilgrim.TestAwait;
 import net.pilgrim.sip.client.ReactiveSipClient;
 import net.pilgrim.sip.model.*;
 import net.pilgrim.sip.session.SipSession;
@@ -61,12 +62,7 @@ public class MrcpVoiceAssistantIntegrationTest {
         // Verify session state
         SipSession session = sessionManager.getSession(callId);
         assertNotNull(session);
-        long confirmDeadline = System.currentTimeMillis() + 2000;
-        while (session.getState() != SipSession.State.CONFIRMED && System.currentTimeMillis() < confirmDeadline) {
-            try {
-                Thread.sleep(10);
-            } catch (InterruptedException ignored) {}
-        }
+        TestAwait.awaitUntil(() -> session.getState() == SipSession.State.CONFIRMED, 2000);
         assertEquals(SipSession.State.CONFIRMED, session.getState());
 
         // Send BYE to cleanly terminate call

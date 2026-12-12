@@ -54,7 +54,9 @@ public class SipServerManager {
             properties.put("sip.server.udp-enabled", "true");
             properties.put("sip.server.udp.host", "127.0.0.1");
             properties.put("sip.server.udp.port", "0"); // Ephemeral port
-            properties.put("sip.server.tcp-enabled", "false");
+            properties.put("sip.server.tcp-enabled", "true");
+            properties.put("sip.server.tcp.host", "127.0.0.1");
+            properties.put("sip.server.tcp.port", "0");
             properties.put("sip.server.tls-enabled", "false");
             properties.put("sip.server.advertised-ip", "127.0.0.1");
             properties.put("sip.server.request-timeout-ms", "3000");
