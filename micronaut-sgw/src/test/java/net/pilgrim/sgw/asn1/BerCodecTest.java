@@ -87,4 +87,37 @@ class BerCodecTest {
         List<?> children = (List<?>) map.get("children");
         assertEquals(2, children.size());
     }
+
+    @Test
+    void testRejectsDeeplyNestedBer() {
+        BerTlv current = BerCodec.integer(1);
+        for (int i = 0; i <= BerCodec.MAX_DEPTH + 1; i++) {
+            current = BerCodec.sequence(current);
+        }
+        byte[] encoded = current.encode();
+        IllegalArgumentException ex = assertThrows(IllegalArgumentException.class, () -> BerCodec.decode(encoded));
+        assertTrue(ex.getMessage().contains("depth"));
+    }
+
+    @Test
+    void testRejectsOversizedAndOverflowingLengths() {
+        // 5-byte length: tag 0x04, len-of-len 0x85, 5 length bytes
+        byte[] fiveByteLen = new byte[]{0x04, (byte) 0x85, 0x00, 0x00, 0x00, 0x00, 0x01, 0x41};
+        assertThrows(IllegalArgumentException.class, () -> BerCodec.decode(fiveByteLen));
+
+        // 4-byte length with high bit set (0x80000001 -> negative signed int)
+        byte[] overflowLen = new byte[]{0x04, (byte) 0x84, (byte) 0x80, 0x00, 0x00, 0x01, 0x41};
+        assertThrows(IllegalArgumentException.class, () -> BerCodec.decode(overflowLen));
+    }
+
+    @Test
+    void testRejectsOverflowingMultiOctetTag() {
+        // Multi-octet tag with 6 continuation bytes (overflows 31-bit int)
+        byte[] overflowTag = new byte[]{0x1F, (byte) 0x8F, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, (byte) 0xFF, 0x01, 0x01, 0x00};
+        assertThrows(IllegalArgumentException.class, () -> BerTag.decode(overflowTag, 0));
+
+        // Zero-padded 6-octet tag (DoS / > 5 octets)
+        byte[] paddedTag = new byte[]{0x1F, (byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, 0x01};
+        assertThrows(IllegalArgumentException.class, () -> BerTag.decode(paddedTag, 0));
+    }
 }

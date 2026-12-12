@@ -79,8 +79,8 @@ public final class M3uaCodec {
                 ((data[6] & 0xFF) << 8) |
                 (data[7] & 0xFF);
 
-        if (length > data.length) {
-            throw new IllegalArgumentException("M3UA length in header (" + length + ") exceeds buffer (" + data.length + ")");
+        if (length < HEADER_LENGTH || length > data.length) {
+            throw new IllegalArgumentException("Invalid M3UA length in header (" + length + ") for buffer (" + data.length + ")");
         }
 
         M3uaMessage msg = new M3uaMessage(msgClass, msgType);

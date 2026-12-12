@@ -138,14 +138,19 @@ public final class BerTag {
         int consumed = 1;
 
         if (tagNum == 0x1F) {
-            // Multi-octet tag
+            // Multi-octet tag (max 5 continuation octets / 31 bits)
             tagNum = 0;
+            int extraOctets = 0;
             while (true) {
                 if (offset + consumed >= data.length) {
                     throw new IllegalArgumentException("Unexpected EOF decoding multi-octet BER Tag");
                 }
                 int b = data[offset + consumed] & 0xFF;
                 consumed++;
+                extraOctets++;
+                if (extraOctets > 5 || tagNum > (Integer.MAX_VALUE >>> 7)) {
+                    throw new IllegalArgumentException("Multi-octet BER tag number overflows 31-bit integer");
+                }
                 tagNum = (tagNum << 7) | (b & 0x7F);
                 if ((b & 0x80) == 0) {
                     break;

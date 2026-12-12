@@ -117,4 +117,44 @@ class M3uaClientTest {
             assertEquals("connect", resp.getComponents().get(0).getOperation());
         }
     }
+
+    @Test
+    void testRejectsOversizedM3uaFrameWithoutOom() throws Exception {
+        try (ServerSocket maliciousServer = new ServerSocket(0)) {
+            int maliciousPort = maliciousServer.getLocalPort();
+            CountDownLatch sentLatch = new CountDownLatch(1);
+            Thread t = new Thread(() -> {
+                try (Socket s = maliciousServer.accept()) {
+                    // Send a header claiming 0x7FFFFFF0 (~2 GB) length
+                    byte[] maliciousHeader = new byte[]{1, 0, 3, 1, 0x7F, (byte) 0xFF, (byte) 0xFF, (byte) 0xF0};
+                    s.getOutputStream().write(maliciousHeader);
+                    s.getOutputStream().flush();
+                    sentLatch.countDown();
+                    s.getInputStream().read();
+                } catch (Exception ignored) {}
+            });
+            t.setDaemon(true);
+            t.start();
+
+            try (M3uaClient client = new M3uaClient("127.0.0.1", maliciousPort)) {
+                client.start();
+                assertTrue(sentLatch.await(3, TimeUnit.SECONDS));
+                // Client receive loop should reject the frame and transition to CLOSED without OOM
+                long deadline = System.currentTimeMillis() + 3000;
+                while (client.getState() != M3uaClient.State.CLOSED && System.currentTimeMillis() < deadline) {
+                    Thread.sleep(20);
+                }
+                assertEquals(M3uaClient.State.CLOSED, client.getState());
+            }
+        }
+    }
+
+    @Test
+    void testM3uaCodecRejectsInvalidHeaderLength() {
+        byte[] tooSmall = new byte[]{1, 0, 3, 1, 0, 0, 0, 4};
+        assertThrows(IllegalArgumentException.class, () -> M3uaCodec.decode(tooSmall));
+
+        byte[] negativeLen = new byte[]{1, 0, 3, 1, (byte) 0x80, 0, 0, 8};
+        assertThrows(IllegalArgumentException.class, () -> M3uaCodec.decode(negativeLen));
+    }
 }

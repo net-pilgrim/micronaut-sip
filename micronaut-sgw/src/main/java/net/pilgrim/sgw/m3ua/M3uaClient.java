@@ -29,6 +29,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 public class M3uaClient implements Closeable {
 
     private static final Logger LOG = LoggerFactory.getLogger(M3uaClient.class);
+    public static final int DEFAULT_MAX_MESSAGE_SIZE = 65_536;
 
     public enum Transport {
         SCTP,
@@ -51,6 +52,7 @@ public class M3uaClient implements Closeable {
     private final int calledSsn;
 
     private volatile State state = State.DOWN;
+    private volatile int maxMessageSize = DEFAULT_MAX_MESSAGE_SIZE;
     private Socket tcpSocket;
     private SctpChannel sctpChannel;
     private OutputStream outputStream;
@@ -174,7 +176,9 @@ public class M3uaClient implements Closeable {
                             ((headerBuf[6] & 0xFF) << 8) |
                             (headerBuf[7] & 0xFF);
 
-                    if (length < M3uaCodec.HEADER_LENGTH) {
+                    if (length < M3uaCodec.HEADER_LENGTH || length > maxMessageSize) {
+                        LOG.warn("Rejecting M3UA frame with invalid length {} (allowed {}..{})",
+                                length, M3uaCodec.HEADER_LENGTH, maxMessageSize);
                         break;
                     }
 
@@ -308,6 +312,17 @@ public class M3uaClient implements Closeable {
 
     public State getState() {
         return state;
+    }
+
+    public int getMaxMessageSize() {
+        return maxMessageSize;
+    }
+
+    public void setMaxMessageSize(int maxMessageSize) {
+        if (maxMessageSize < M3uaCodec.HEADER_LENGTH) {
+            throw new IllegalArgumentException("maxMessageSize must be >= " + M3uaCodec.HEADER_LENGTH);
+        }
+        this.maxMessageSize = maxMessageSize;
     }
 
     @Override

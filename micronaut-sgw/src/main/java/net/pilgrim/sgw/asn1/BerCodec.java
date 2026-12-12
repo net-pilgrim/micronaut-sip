@@ -9,6 +9,8 @@ import java.util.*;
  */
 public final class BerCodec {
 
+    public static final int MAX_DEPTH = 32;
+
     private BerCodec() {}
 
     /**
@@ -56,7 +58,14 @@ public final class BerCodec {
      * Internal decoding method returning decoded TLV and bytes consumed.
      */
     public static DecodeResult decode(byte[] data, int offset) {
-        if (data == null || offset >= data.length) {
+        return decode(data, offset, 0);
+    }
+
+    private static DecodeResult decode(byte[] data, int offset, int depth) {
+        if (depth > MAX_DEPTH) {
+            throw new IllegalArgumentException("BER nesting depth exceeds maximum allowed (" + MAX_DEPTH + ")");
+        }
+        if (data == null || offset < 0 || offset >= data.length) {
             throw new IllegalArgumentException("Unexpected EOF decoding BER TLV at offset " + offset);
         }
 
@@ -82,18 +91,24 @@ public final class BerCodec {
             if (numLengthBytes == 0) {
                 throw new UnsupportedOperationException("Indefinite length BER encoding is not supported");
             }
-            if (curOffset + numLengthBytes > data.length) {
+            if (numLengthBytes > 4) {
+                throw new IllegalArgumentException("BER length field exceeds 4 bytes: " + numLengthBytes);
+            }
+            if (numLengthBytes > data.length - curOffset) {
                 throw new IllegalArgumentException("Unexpected EOF reading " + numLengthBytes + " length bytes");
             }
             length = 0;
             for (int i = 0; i < numLengthBytes; i++) {
                 length = (length << 8) | (data[curOffset + i] & 0xFF);
             }
+            if (length < 0) {
+                throw new IllegalArgumentException("BER length exceeds signed 31-bit integer maximum");
+            }
             curOffset += numLengthBytes;
         }
 
         // 3. Value
-        if (curOffset + length > data.length) {
+        if (length > data.length - curOffset) {
             throw new IllegalArgumentException("BER TLV value length " + length + " exceeds buffer size (remaining: " + (data.length - curOffset) + ")");
         }
 
@@ -104,7 +119,7 @@ public final class BerCodec {
             List<BerTlv> children = new ArrayList<>();
             int childOffset = 0;
             while (childOffset < valueBytes.length) {
-                DecodeResult childRes = decode(valueBytes, childOffset);
+                DecodeResult childRes = decode(valueBytes, childOffset, depth + 1);
                 children.add(childRes.tlv());
                 childOffset += childRes.bytesConsumed();
             }
