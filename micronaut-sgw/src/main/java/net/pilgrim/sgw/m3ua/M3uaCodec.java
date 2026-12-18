@@ -92,15 +92,13 @@ public final class M3uaCodec {
             int tag = ((data[offset] & 0xFF) << 8) | (data[offset + 1] & 0xFF);
             int paramLen = ((data[offset + 2] & 0xFF) << 8) | (data[offset + 3] & 0xFF);
 
-            if (paramLen < 4) {
-                break;
+            if (paramLen < 4 || offset + paramLen > length) {
+                throw new IllegalArgumentException("Invalid M3UA parameter length " + paramLen + " at offset " + offset + " (message length " + length + ")");
             }
 
             int valLen = paramLen - 4;
             byte[] val = new byte[valLen];
-            if (offset + 4 + valLen <= data.length) {
-                System.arraycopy(data, offset + 4, val, 0, valLen);
-            }
+            System.arraycopy(data, offset + 4, val, 0, valLen);
             msg.addParameter(new M3uaParameter(tag, val));
 
             // Align offset to 4-byte boundary

@@ -75,4 +75,47 @@ class M3uaCodecTest {
         assertEquals(147, finalSccp.getCallingSsn());
         assertArrayEquals(tcapDummy, finalSccp.getUserData());
     }
+
+    @Test
+    void testSccpLargePayloadUsesLudtWithoutTruncationAndParsesPcAndXudt() {
+        // Payload > 255 bytes must encode as LUDT without silent 1-byte length truncation
+        byte[] largePayload = new byte[400];
+        for (int i = 0; i < largePayload.length; i++) {
+            largePayload[i] = (byte) (i & 0xFF);
+        }
+        SccpMessage msg = SccpMessage.udt(147, 146, largePayload);
+        msg.setCalledPc(2002);
+        msg.setCallingPc(1001);
+
+        byte[] encoded = SccpCodec.encode(msg);
+        assertEquals(SccpMessage.TYPE_LUDT, encoded[0] & 0xFF);
+
+        SccpMessage decoded = SccpCodec.decode(encoded);
+        assertEquals(SccpMessage.TYPE_LUDT, decoded.getMessageType());
+        assertEquals(146, decoded.getCalledSsn());
+        assertEquals(147, decoded.getCallingSsn());
+        assertEquals(2002, decoded.getCalledPc());
+        assertEquals(1001, decoded.getCallingPc());
+        assertArrayEquals(largePayload, decoded.getUserData());
+
+        // Hand-crafted ITU-T Q.713 XUDT (type=0x11, class=0x00, hopCounter=15, ptrs at 3,4,5,6; PC+SSN AI=0x43)
+        byte[] xudt = new byte[]{
+                0x11, 0x00, 0x0F,           // type=XUDT, class=0, hopCounter=15
+                0x04, 0x08, 0x0C, 0x00,     // ptrCalled=4 (->idx 7), ptrCalling=8 (->idx 12), ptrData=12 (->idx 17), ptrOpt=0
+                0x04, 0x43, (byte) 0xD2, 0x07, (byte) 146, // called: len=4, AI=0x43 (PC+SSN), PC=2002 LE, SSN=146
+                0x04, 0x43, (byte) 0xE9, 0x03, (byte) 147, // calling: len=4, AI=0x43, PC=1001 LE, SSN=147
+                0x03, 0x62, 0x01, 0x00                     // data: len=3, payload=62 01 00
+        };
+        SccpMessage decodedXudt = SccpCodec.decode(xudt);
+        assertEquals(SccpMessage.TYPE_XUDT, decodedXudt.getMessageType());
+        assertEquals(2002, decodedXudt.getCalledPc());
+        assertEquals(146, decodedXudt.getCalledSsn());
+        assertEquals(1001, decodedXudt.getCallingPc());
+        assertEquals(147, decodedXudt.getCallingSsn());
+        assertArrayEquals(new byte[]{0x62, 0x01, 0x00}, decodedXudt.getUserData());
+
+        // M3UA rejects parameter whose declared length exceeds the M3UA message length
+        byte[] badParam = new byte[]{1, 0, 3, 1, 0, 0, 0, 16, 0x00, 0x0B, 0x00, 0x20, 0, 0, 0, 0};
+        assertThrows(IllegalArgumentException.class, () -> M3uaCodec.decode(badParam));
+    }
 }

@@ -120,4 +120,22 @@ class BerCodecTest {
         byte[] paddedTag = new byte[]{0x1F, (byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, (byte) 0x80, 0x01};
         assertThrows(IllegalArgumentException.class, () -> BerTag.decode(paddedTag, 0));
     }
+
+    @Test
+    void testIndefiniteLengthConstructedBerDecodingAndValidation() {
+        // Wireshark-style nested indefinite-length TCAP BEGIN:
+        // 62 80  48 04 01020304  6c 80  a1 06 02 01 01 02 01 00  00 00  00 00
+        String hex = "62804804010203046c80a10602010102010000000000";
+        BerTlv decoded = BerCodec.decodeHex(hex);
+        assertTrue(decoded.isConstructed());
+        assertEquals(2, decoded.getTag().getTagNumber());
+        assertEquals(2, decoded.getChildren().size());
+        assertEquals("01020304", decoded.getChildren().get(0).getValueHex());
+        assertEquals(1, decoded.getChildren().get(1).getChildren().size());
+
+        // Indefinite length on primitive tag is invalid per X.690 §8.1.3.6
+        assertThrows(IllegalArgumentException.class, () -> BerCodec.decodeHex("048001020000"));
+        // Unterminated indefinite length (missing 00 00 EOC)
+        assertThrows(IllegalArgumentException.class, () -> BerCodec.decodeHex("3080020101"));
+    }
 }

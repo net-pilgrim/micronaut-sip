@@ -10,6 +10,7 @@ public class SccpMessage {
 
     public static final int TYPE_UDT = 0x09;
     public static final int TYPE_XUDT = 0x11;
+    public static final int TYPE_LUDT = 0x13;
 
     // Standard Subsystem Numbers (SSN)
     public static final int SSN_MAP_HLR = 6;

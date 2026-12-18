@@ -115,31 +115,40 @@ public final class InapCamelCodec {
     }
 
     /**
-     * Encodes a CAMEL ApplyCharging argument.
-     *
-     * <pre>
-     * ApplyChargingArg ::= SEQUENCE {
-     *   aChBillingChargingCharacteristics [0] OCTET STRING
-     * }
-     * </pre>
+     * Encodes a CAMEL ApplyCharging argument per 3GPP TS 29.078 / ITU-T Q.1228:
+     * {@code aChBillingChargingCharacteristics [0] OCTET STRING} carrying BER-encoded
+     * {@code CAMEL-AChBillingChargingCharacteristics} ({@code [0] SEQUENCE { [0] maxCallPeriodDuration INTEGER }}).
      */
     public static BerTlv encodeApplyCharging(int maxCallPeriodDurationSeconds) {
-        // Encapsulate time duration integer in sub-sequence
-        BerTlv durationTlv = BerCodec.contextInteger(0, maxCallPeriodDurationSeconds);
-        BerTlv charTlv = BerCodec.contextConstructed(0, durationTlv);
-        return BerCodec.sequence(charTlv);
+        BerTlv maxDur = BerCodec.contextInteger(0, maxCallPeriodDurationSeconds);
+        BerTlv timeDurationCharging = BerCodec.contextConstructed(0, maxDur);
+        BerTlv aChOctets = BerCodec.contextOctetString(0, timeDurationCharging.encode());
+        return BerCodec.sequence(aChOctets);
     }
 
     /**
-     * Decodes an ApplyCharging BER TLV.
+     * Decodes an ApplyCharging BER TLV (supports both standard OCTET STRING wrapping and legacy constructed [0]).
      */
     public static int decodeApplyCharging(BerTlv tlv) {
         if (tlv == null) return 0;
         Optional<BerTlv> charOpt = tlv.findChild(0);
         if (charOpt.isPresent()) {
-            Optional<BerTlv> durOpt = charOpt.get().findChild(0);
-            if (durOpt.isPresent()) {
-                return durOpt.get().asInteger();
+            BerTlv charTlv = charOpt.get();
+            if (!charTlv.isConstructed() && charTlv.getValueBytes().length > 0) {
+                BerTlv inner = BerCodec.decode(charTlv.getValueBytes());
+                Optional<BerTlv> durOpt = inner.findChild(0);
+                if (durOpt.isPresent()) {
+                    BerTlv durNode = durOpt.get();
+                    if (durNode.isConstructed()) {
+                        return durNode.findChild(0).map(BerTlv::asInteger).orElse(0);
+                    }
+                    return durNode.asInteger();
+                }
+            } else {
+                Optional<BerTlv> durOpt = charTlv.findChild(0);
+                if (durOpt.isPresent()) {
+                    return durOpt.get().asInteger();
+                }
             }
         }
         return 0;
@@ -474,19 +483,22 @@ public final class InapCamelCodec {
 
         for (int i = 0; i < digits.length(); i += 2) {
             int low = Character.digit(digits.charAt(i), 10);
-            int high = (i + 1 < digits.length()) ? Character.digit(digits.charAt(i + 1), 10) : 0x0F;
+            // ITU-T Q.763 §3.9/§3.10: odd-digit filler is 0x00 (signalled by odd/even bit 0x80 in byte 0)
+            int high = (i + 1 < digits.length()) ? Character.digit(digits.charAt(i + 1), 10) : 0x00;
             out.write((high << 4) | (low & 0x0F));
         }
         return out.toByteArray();
     }
 
     /**
-     * Decodes ITU-T / CAMEL BCD octets back into a normalized digits string.
+     * Decodes ITU-T Q.763 / CAMEL BCD octets back into a normalized digits string,
+     * honoring the odd/even indicator bit (0x80) in octet 0 for both 0x00 and 0x0F odd fillers.
      */
     public static String decodeTbcdNumber(byte[] bytes) {
         if (bytes == null || bytes.length < 2) return "";
+        boolean odd = (bytes[0] & 0x80) != 0;
         StringBuilder sb = new StringBuilder();
-        // Bytes 0 and 1 are Nature of Address and Numbering Plan
+        // Bytes 0 and 1 are Nature of Address (with odd/even bit) and Numbering Plan
         for (int i = 2; i < bytes.length; i++) {
             int b = bytes[i] & 0xFF;
             int low = b & 0x0F;
@@ -495,7 +507,8 @@ public final class InapCamelCodec {
             if (low < 10) {
                 sb.append(low);
             }
-            if (high < 10) {
+            boolean isLastOddFiller = odd && (i == bytes.length - 1);
+            if (!isLastOddFiller && high < 10) {
                 sb.append(high);
             }
         }

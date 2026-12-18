@@ -9,14 +9,22 @@ class InapCamelCodecTest {
 
     @Test
     void testTbcdNumberEncodingAndDecoding() {
-        String original = "33612345678";
+        String original = "33612345678"; // 11 digits (odd)
         byte[] bcd = InapCamelCodec.encodeTbcdNumber(original, 0x84, 0x10);
 
         assertNotNull(bcd);
         assertTrue(bcd.length >= 7);
+        // ITU-T Q.763 odd-digit filler is 0x00 in high nibble of last octet with odd bit 0x80 set in byte 0
+        assertEquals(0x80, bcd[0] & 0x80);
+        assertEquals(0x00, (bcd[bcd.length - 1] >>> 4) & 0x0F);
 
         String decoded = InapCamelCodec.decodeTbcdNumber(bcd);
         assertEquals(original, decoded);
+
+        // Also decodes GSM 0x0F odd filler cleanly
+        byte[] gsmOdd = bcd.clone();
+        gsmOdd[gsmOdd.length - 1] = (byte) ((gsmOdd[gsmOdd.length - 1] & 0x0F) | 0xF0);
+        assertEquals(original, InapCamelCodec.decodeTbcdNumber(gsmOdd));
     }
 
     @Test
@@ -45,6 +53,9 @@ class InapCamelCodecTest {
     @Test
     void testApplyChargingEncodingAndDecoding() {
         BerTlv achTlv = InapCamelCodec.encodeApplyCharging(300);
+        // 3GPP TS 29.078: aChBillingChargingCharacteristics [0] must be a primitive OCTET STRING (0x80)
+        BerTlv aChField = achTlv.findChild(0).orElseThrow();
+        assertFalse(aChField.isConstructed(), "aChBillingChargingCharacteristics [0] must be primitive OCTET STRING");
         int duration = InapCamelCodec.decodeApplyCharging(achTlv);
         assertEquals(300, duration);
     }

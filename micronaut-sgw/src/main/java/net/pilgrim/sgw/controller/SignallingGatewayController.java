@@ -260,7 +260,7 @@ public class SignallingGatewayController {
             return Mono.just(SipResponse.badRequest(request, "Expected TC_CONTINUE in INFO payload, got: " + incomingMsg.getType()));
         }
         if (incomingMsg.getDtid() != null && !incomingMsg.getDtid().isBlank()
-                && !incomingMsg.getDtid().equals(dialogueSession.getServerDtid())) {
+                && !incomingMsg.getDtid().equalsIgnoreCase(dialogueSession.getServerDtid())) {
             SipResponse resp = messageSupport.buildTcapOkResponse(request, TcapMessage.abort(incomingMsg.getDtid(), "unrecognizedTxId"));
             resp.getHeaders().set("X-TCAP-Error", "unrecognizedTxId");
             return Mono.just(resp);

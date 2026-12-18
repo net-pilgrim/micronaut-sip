@@ -11,9 +11,11 @@ import net.pilgrim.sgw.scp.sip.ScpSipClient;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import reactor.core.publisher.Mono;
+import reactor.core.scheduler.Schedulers;
 
 import java.util.Locale;
 import java.util.Objects;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.TimeUnit;
 
@@ -29,7 +31,7 @@ public class ScpService {
 
     private final ScpSipClient scpSipClient;
     private final SignallingGatewayConfiguration config;
-    private final ConcurrentHashMap<String, M3uaClient> m3uaClients = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, CompletableFuture<M3uaClient>> m3uaClients = new ConcurrentHashMap<>();
 
     @Inject
     public ScpService(ScpSipClient scpSipClient,
@@ -55,22 +57,57 @@ public class ScpService {
     }
 
     private Mono<TcapMessage> queryScpOverM3ua(int serviceKey, String calledParty, String callingParty) {
-        return Mono.fromFuture(() -> {
-            String key = config.getScpM3uaHost() + ":" + config.getScpM3uaPort();
-            M3uaClient client = m3uaClients.computeIfAbsent(key, k -> {
-                M3uaClient.Transport trans = "SCTP".equalsIgnoreCase(config.getScpM3uaTransport())
-                        ? M3uaClient.Transport.SCTP
-                        : M3uaClient.Transport.TCP;
-                M3uaClient newClient = new M3uaClient(config.getScpM3uaHost(), config.getScpM3uaPort(), trans, 1, 2, 147, 146);
-                try {
-                    newClient.start().get(3, TimeUnit.SECONDS);
-                } catch (Exception e) {
-                    LOG.error("Failed to start M3UA client to {}: {}", key, e.getMessage());
-                }
-                return newClient;
-            });
+        return getOrConnectM3uaClient()
+                .flatMap(client -> Mono.fromFuture(() -> client.sendInitialDp(serviceKey, calledParty, callingParty)));
+    }
 
-            return client.sendInitialDp(serviceKey, calledParty, callingParty);
+    /**
+     * Connects asynchronously off the Netty EventLoop (never blocking inside ConcurrentHashMap.computeIfAbsent)
+     * and evicts failed or closed clients so dead connections are never permanently cached.
+     */
+    private Mono<M3uaClient> getOrConnectM3uaClient() {
+        return Mono.defer(() -> {
+            String key = config.getScpM3uaHost() + ":" + config.getScpM3uaPort();
+            CompletableFuture<M3uaClient> existing = m3uaClients.get(key);
+            if (existing != null) {
+                if (existing.isCompletedExceptionally()) {
+                    m3uaClients.remove(key, existing);
+                } else if (existing.isDone()) {
+                    M3uaClient c = existing.getNow(null);
+                    if (c != null && c.getState() != M3uaClient.State.CLOSED) {
+                        return Mono.just(c);
+                    }
+                    m3uaClients.remove(key, existing);
+                } else {
+                    return Mono.fromFuture(existing);
+                }
+            }
+
+            CompletableFuture<M3uaClient> connectFuture = new CompletableFuture<>();
+            CompletableFuture<M3uaClient> raced = m3uaClients.putIfAbsent(key, connectFuture);
+            if (raced != null) {
+                return Mono.fromFuture(raced);
+            }
+
+            M3uaClient.Transport trans = "SCTP".equalsIgnoreCase(config.getScpM3uaTransport())
+                    ? M3uaClient.Transport.SCTP
+                    : M3uaClient.Transport.TCP;
+            M3uaClient newClient = new M3uaClient(config.getScpM3uaHost(), config.getScpM3uaPort(), trans, 1, 2, 147, 146);
+
+            Schedulers.boundedElastic().schedule(() -> newClient.start()
+                    .orTimeout(3, TimeUnit.SECONDS)
+                    .whenComplete((ignored, err) -> {
+                        if (err != null) {
+                            LOG.error("Failed to start M3UA client to {}: {}", key, err.getMessage());
+                            m3uaClients.remove(key, connectFuture);
+                            newClient.close();
+                            connectFuture.completeExceptionally(err);
+                        } else {
+                            connectFuture.complete(newClient);
+                        }
+                    }));
+
+            return Mono.fromFuture(connectFuture);
         });
     }
 
@@ -119,10 +156,15 @@ public class ScpService {
 
     @PreDestroy
     public void cleanup() {
-        for (M3uaClient client : m3uaClients.values()) {
-            try {
-                client.close();
-            } catch (Exception ignored) {}
+        for (CompletableFuture<M3uaClient> future : m3uaClients.values()) {
+            M3uaClient client = future.isDone() && !future.isCompletedExceptionally() ? future.getNow(null) : null;
+            if (client != null) {
+                try {
+                    client.close();
+                } catch (Exception ignored) {}
+            } else {
+                future.cancel(true);
+            }
         }
         m3uaClients.clear();
     }

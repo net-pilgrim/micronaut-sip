@@ -30,6 +30,7 @@ public class M3uaClient implements Closeable {
 
     private static final Logger LOG = LoggerFactory.getLogger(M3uaClient.class);
     public static final int DEFAULT_MAX_MESSAGE_SIZE = 65_536;
+    public static final long DEFAULT_TRANSACTION_TIMEOUT_MS = 5_000L;
 
     public enum Transport {
         SCTP,
@@ -53,6 +54,7 @@ public class M3uaClient implements Closeable {
 
     private volatile State state = State.DOWN;
     private volatile int maxMessageSize = DEFAULT_MAX_MESSAGE_SIZE;
+    private volatile long transactionTimeoutMs = DEFAULT_TRANSACTION_TIMEOUT_MS;
     private Socket tcpSocket;
     private SctpChannel sctpChannel;
     private OutputStream outputStream;
@@ -257,21 +259,17 @@ public class M3uaClient implements Closeable {
 
     private void dispatchTcapResponse(TcapMessage tcap) {
         String dtid = tcap.getDtid();
-        if (dtid != null) {
-            CompletableFuture<TcapMessage> future = pendingTransactions.remove(dtid);
-            if (future != null) {
-                future.complete(tcap);
-                return;
-            }
+        if (dtid == null || dtid.isBlank()) {
+            LOG.warn("Dropping inbound TCAP response with missing DTID (type={})", tcap.getType());
+            return;
         }
-
-        // Fallback: match first pending
-        if (!pendingTransactions.isEmpty()) {
-            String firstKey = pendingTransactions.keySet().iterator().next();
-            CompletableFuture<TcapMessage> future = pendingTransactions.remove(firstKey);
-            if (future != null) {
-                future.complete(tcap);
-            }
+        String key = dtid.toLowerCase(Locale.ROOT);
+        CompletableFuture<TcapMessage> future = pendingTransactions.remove(key);
+        if (future != null) {
+            future.complete(tcap);
+        } else {
+            // Never fall back to completing an unrelated pending transaction (prevents cross-call hijacking)
+            LOG.warn("Dropping unsolicited/unmatched TCAP response for DTID {} (pending={})", key, pendingTransactions.size());
         }
     }
 
@@ -292,13 +290,19 @@ public class M3uaClient implements Closeable {
     }
 
     /**
-     * Sends a TcapMessage over M3UA.
+     * Sends a TcapMessage over M3UA with strict DTID correlation and bounded transaction timeout.
      */
     public CompletableFuture<TcapMessage> sendTcap(TcapMessage message) {
+        if (state == State.CLOSED) {
+            return CompletableFuture.failedFuture(new java.io.IOException("M3UA client is closed"));
+        }
         CompletableFuture<TcapMessage> responseFuture = new CompletableFuture<>();
         String txId = message.getOtid() != null ? message.getOtid() : message.getDtid();
-        if (txId != null) {
-            pendingTransactions.put(txId, responseFuture);
+        String txKey = txId != null ? txId.toLowerCase(Locale.ROOT) : null;
+        if (txKey != null) {
+            pendingTransactions.put(txKey, responseFuture);
+            responseFuture.orTimeout(transactionTimeoutMs, TimeUnit.MILLISECONDS)
+                    .whenComplete((res, ex) -> pendingTransactions.remove(txKey, responseFuture));
         }
 
         byte[] tcapBytes = TcapBerCodec.encode(message);
@@ -308,6 +312,21 @@ public class M3uaClient implements Closeable {
 
         sendRaw(M3uaCodec.encode(m3uaData));
         return responseFuture;
+    }
+
+    public long getTransactionTimeoutMs() {
+        return transactionTimeoutMs;
+    }
+
+    public void setTransactionTimeoutMs(long transactionTimeoutMs) {
+        if (transactionTimeoutMs <= 0) {
+            throw new IllegalArgumentException("transactionTimeoutMs must be > 0");
+        }
+        this.transactionTimeoutMs = transactionTimeoutMs;
+    }
+
+    public int getPendingTransactionCount() {
+        return pendingTransactions.size();
     }
 
     public State getState() {
@@ -327,10 +346,16 @@ public class M3uaClient implements Closeable {
 
     @Override
     public void close() {
-        if (!running.compareAndSet(true, false)) {
-            return;
-        }
+        running.set(false);
         state = State.CLOSED;
+        java.io.IOException closedEx = new java.io.IOException("M3UA client closed");
+        aspUpFuture.completeExceptionally(closedEx);
+        aspActiveFuture.completeExceptionally(closedEx);
+        for (Map.Entry<String, CompletableFuture<TcapMessage>> entry : List.copyOf(pendingTransactions.entrySet())) {
+            if (pendingTransactions.remove(entry.getKey(), entry.getValue())) {
+                entry.getValue().completeExceptionally(closedEx);
+            }
+        }
         try {
             if (tcpSocket != null) tcpSocket.close();
             if (sctpChannel != null) {

@@ -157,4 +157,65 @@ class M3uaClientTest {
         byte[] negativeLen = new byte[]{1, 0, 3, 1, (byte) 0x80, 0, 0, 8};
         assertThrows(IllegalArgumentException.class, () -> M3uaCodec.decode(negativeLen));
     }
+
+    @Test
+    void testUnmatchedDtidDoesNotHijackPendingTransactionAndCloseFailsPending() throws Exception {
+        try (ServerSocket wrongDtidServer = new ServerSocket(0)) {
+            int srvPort = wrongDtidServer.getLocalPort();
+            Thread t = new Thread(() -> {
+                try (Socket s = wrongDtidServer.accept()) {
+                    InputStream in = s.getInputStream();
+                    OutputStream out = s.getOutputStream();
+                    byte[] hdr = new byte[8];
+                    while (in.read(hdr) == 8) {
+                        int len = ((hdr[4] & 0xFF) << 24) | ((hdr[5] & 0xFF) << 16)
+                                | ((hdr[6] & 0xFF) << 8) | (hdr[7] & 0xFF);
+                        byte[] full = new byte[len];
+                        System.arraycopy(hdr, 0, full, 0, 8);
+                        int got = 0;
+                        while (got < len - 8) {
+                            int r = in.read(full, 8 + got, (len - 8) - got);
+                            if (r < 0) return;
+                            got += r;
+                        }
+                        M3uaMessage m = M3uaCodec.decode(full);
+                        if (m.getMessageClass() == M3uaMessage.CLASS_ASPSM && m.getMessageType() == M3uaMessage.TYPE_ASPUP) {
+                            out.write(M3uaCodec.encode(M3uaMessage.aspUpAck()));
+                            out.flush();
+                        } else if (m.getMessageClass() == M3uaMessage.CLASS_ASPTM && m.getMessageType() == M3uaMessage.TYPE_ASPAC) {
+                            out.write(M3uaCodec.encode(M3uaMessage.aspActiveAck()));
+                            out.flush();
+                        } else if (m.getMessageClass() == M3uaMessage.CLASS_TRANSFER && m.getMessageType() == M3uaMessage.TYPE_DATA) {
+                            // Deliberately reply with WRONG DTID "deadbeef"
+                            TcapMessage wrong = TcapMessage.continueDialogue("00000009", "deadbeef", List.of());
+                            SccpMessage sccp = SccpMessage.udt(146, 147, TcapBerCodec.encode(wrong));
+                            out.write(M3uaCodec.encode(M3uaMessage.data(2, 1, 3, 2, 0, 0, SccpCodec.encode(sccp))));
+                            out.flush();
+                        }
+                    }
+                } catch (Exception ignored) {}
+            });
+            t.setDaemon(true);
+            t.start();
+
+            try (M3uaClient client = new M3uaClient("127.0.0.1", srvPort)) {
+                client.setTransactionTimeoutMs(250);
+                client.start().get(3, TimeUnit.SECONDS);
+
+                // Wrong DTID must NOT hijack this transaction -> must time out and clean up
+                CompletableFuture<TcapMessage> f1 = client.sendInitialDp(1, "111", "222");
+                ExecutionException timeoutEx = assertThrows(ExecutionException.class, () -> f1.get(2, TimeUnit.SECONDS));
+                assertInstanceOf(TimeoutException.class, timeoutEx.getCause());
+                assertEquals(0, client.getPendingTransactionCount());
+
+                // Closing client must fail in-flight pending transactions immediately
+                client.setTransactionTimeoutMs(10_000);
+                CompletableFuture<TcapMessage> f2 = client.sendInitialDp(1, "333", "444");
+                client.close();
+                ExecutionException closeEx = assertThrows(ExecutionException.class, () -> f2.get(1, TimeUnit.SECONDS));
+                assertInstanceOf(java.io.IOException.class, closeEx.getCause());
+                assertEquals(0, client.getPendingTransactionCount());
+            }
+        }
+    }
 }

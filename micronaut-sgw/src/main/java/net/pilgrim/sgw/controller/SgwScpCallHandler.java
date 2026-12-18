@@ -89,9 +89,11 @@ final class SgwScpCallHandler {
                 yield decline;
             }
             default -> {
-                SipResponse ok = request.createResponse(200, "OK");
-                ok.getHeaders().set("X-SCP-Action", "Continue");
-                yield ok;
+                // Redirect to the originally dialled target instead of returning an SDP-less 200 OK to INVITE
+                SipResponse redirect = request.createResponse(302, "Moved Temporarily");
+                redirect.getHeaders().setContact(messageSupport.buildConnectRedirectUri(request, extractUserFromUri(request.getTo())));
+                redirect.getHeaders().set("X-SCP-Action", "Continue");
+                yield redirect;
             }
         };
     }

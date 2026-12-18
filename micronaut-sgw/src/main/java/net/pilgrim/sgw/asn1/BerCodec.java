@@ -86,10 +86,27 @@ public final class BerCodec {
             // Short form: 0..127
             length = firstLenByte;
         } else {
-            // Long form
+            // Long or indefinite form
             int numLengthBytes = firstLenByte & 0x7F;
             if (numLengthBytes == 0) {
-                throw new UnsupportedOperationException("Indefinite length BER encoding is not supported");
+                // ITU-T X.690 §8.1.3.6: Indefinite length (0x80), valid only for constructed encodings
+                if (!tag.isConstructed()) {
+                    throw new IllegalArgumentException("Indefinite-length BER encoding is only valid for constructed TLVs");
+                }
+                List<BerTlv> children = new ArrayList<>();
+                while (true) {
+                    if (curOffset + 1 >= data.length) {
+                        throw new IllegalArgumentException("Unterminated indefinite-length BER TLV at offset " + curOffset);
+                    }
+                    if (data[curOffset] == 0x00 && data[curOffset + 1] == 0x00) {
+                        curOffset += 2; // consume EOC (00 00)
+                        break;
+                    }
+                    DecodeResult childRes = decode(data, curOffset, depth + 1);
+                    children.add(childRes.tlv());
+                    curOffset += childRes.bytesConsumed();
+                }
+                return new DecodeResult(new BerTlv(tag, children), curOffset - offset);
             }
             if (numLengthBytes > 4) {
                 throw new IllegalArgumentException("BER length field exceeds 4 bytes: " + numLengthBytes);

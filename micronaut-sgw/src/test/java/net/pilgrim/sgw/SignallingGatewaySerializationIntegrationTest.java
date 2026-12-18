@@ -94,6 +94,26 @@ class SignallingGatewaySerializationIntegrationTest {
         assertFalse(continueMsg.getComponents().isEmpty());
 
         client.sendAck(invite, ok, dest).block(Duration.ofSeconds(2));
+
+        // Mid-dialog INFO (TC_CONTINUE) must match the server's 4-byte hex DTID cleanly in ALL formats (including FULL_BINARY)
+        TcapMessage midContinue = TcapMessage.continueDialogue("0a0b0c0d", continueMsg.getOtid(), List.of(
+                TcapComponent.invoke(2, "playAndCollectUserInfo", Map.of("messageId", 1, "minDigits", 1, "maxDigits", 4))
+        ));
+        SipRequest infoReq = SipRequest.builder(SipMethod.INFO, "sip:sgw@127.0.0.1:" + server.getPort())
+                .from(invite.getFrom())
+                .to(ok.getTo())
+                .callId(callId)
+                .cseq(2, SipMethod.INFO)
+                .contentType(serializer.contentType())
+                .body(serializer.encode(midContinue))
+                .build();
+        SipResponse infoOk = client.send(infoReq, dest).block(Duration.ofSeconds(3));
+        assertNotNull(infoOk);
+        assertEquals(200, infoOk.getStatusCode());
+        assertNull(infoOk.getHeaders().get("X-TCAP-Error"), "Mid-dialog TC_CONTINUE must not abort with unrecognizedTxId in " + format);
+        TcapMessage infoRespTcap = serializer.decode(infoOk.getBody());
+        assertEquals(TcapMessageType.TC_CONTINUE, infoRespTcap.getType());
+
         SipResponse byeOk = client.sendBye(invite, ok, dest).block(Duration.ofSeconds(3));
         assertNotNull(byeOk);
         assertEquals(200, byeOk.getStatusCode());

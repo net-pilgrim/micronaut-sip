@@ -1,5 +1,6 @@
 package net.pilgrim.sgw.service;
 
+import jakarta.annotation.PreDestroy;
 import jakarta.inject.Singleton;
 import net.pilgrim.sgw.model.TcapMessage;
 import net.pilgrim.sip.model.SipRequest;
@@ -12,22 +13,46 @@ import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
- * Manages active TCAP dialogue sessions, indexing by SIP Call-ID and server DTID.
+ * Manages active TCAP dialogue sessions, indexing by SIP Call-ID and 4-byte ITU-T Q.773 hex server DTID,
+ * with scheduled TTL eviction to prevent unbounded session leaks.
  */
 @Singleton
 public class TcapDialogueManager {
 
     private static final Logger LOG = LoggerFactory.getLogger(TcapDialogueManager.class);
+    private static final Duration DEFAULT_SESSION_TTL = Duration.ofMinutes(30);
 
     private final AtomicLong dialogueCounter = new AtomicLong(1000);
     private final Map<String, TcapDialogueSession> sessionsByCallId = new ConcurrentHashMap<>();
     private final Map<String, TcapDialogueSession> sessionsByDtid = new ConcurrentHashMap<>();
+    private final ScheduledExecutorService cleanupScheduler;
+
+    public TcapDialogueManager() {
+        this(DEFAULT_SESSION_TTL, Duration.ofSeconds(60));
+    }
+
+    public TcapDialogueManager(Duration sessionTtl, Duration cleanupInterval) {
+        Duration effectiveTtl = (sessionTtl != null && !sessionTtl.isNegative() && !sessionTtl.isZero())
+                ? sessionTtl : DEFAULT_SESSION_TTL;
+        long intervalMs = (cleanupInterval != null && cleanupInterval.toMillis() > 0)
+                ? cleanupInterval.toMillis() : 60_000L;
+        this.cleanupScheduler = Executors.newSingleThreadScheduledExecutor(r -> {
+            Thread t = new Thread(r, "sgw-tcap-dialogue-cleanup");
+            t.setDaemon(true);
+            return t;
+        });
+        this.cleanupScheduler.scheduleAtFixedRate(
+                () -> cleanupExpired(effectiveTtl), intervalMs, intervalMs, TimeUnit.MILLISECONDS);
+    }
 
     /**
-     * Creates and stores a new dialogue session.
+     * Creates and stores a new dialogue session with an 8-hex-char (4-byte) ITU-T Q.773 compatible DTID.
      */
     public TcapDialogueSession createSession(String sipCallId,
                                              String clientOtid,
@@ -35,7 +60,7 @@ public class TcapDialogueManager {
                                              InetSocketAddress remoteAddress,
                                              SipRequest originalInvite,
                                              SipResponse originalOk) {
-        String dtid = "sgw-tx-" + dialogueCounter.incrementAndGet();
+        String dtid = String.format("%08x", dialogueCounter.incrementAndGet());
         TcapDialogueSession session = new TcapDialogueSession(
                 dtid,
                 sipCallId,
@@ -132,5 +157,10 @@ public class TcapDialogueManager {
     public void clearAll() {
         sessionsByCallId.clear();
         sessionsByDtid.clear();
+    }
+
+    @PreDestroy
+    public void shutdown() {
+        cleanupScheduler.shutdownNow();
     }
 }
