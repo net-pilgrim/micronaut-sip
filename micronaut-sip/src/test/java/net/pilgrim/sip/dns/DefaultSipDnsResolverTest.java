@@ -161,4 +161,98 @@ class DefaultSipDnsResolverTest {
         assertEquals(SipTransport.UDP, dest.transport());
         assertEquals(hostIp, dest.address().getAddress());
     }
+
+    @Test
+    void testNaptrOrderPreservedOverSrvPriority() throws Exception {
+        String domain = "order.example.com";
+        InetAddress tcpIp = InetAddress.getByName("192.0.2.10");
+        InetAddress udpIp = InetAddress.getByName("192.0.2.11");
+        resolver.addStaticAddress("tcp.order.example.com", tcpIp);
+        resolver.addStaticAddress("udp.order.example.com", udpIp);
+
+        // NAPTR order 10 -> TCP (SRV priority 50), NAPTR order 20 -> UDP (SRV priority 1)
+        resolver.addStaticNaptr(domain, 10, 10, "s", "SIP+D2T", "", "_sip._tcp.order.example.com");
+        resolver.addStaticNaptr(domain, 20, 10, "s", "SIP+D2U", "", "_sip._udp.order.example.com");
+        resolver.addStaticSrv("_sip._tcp.order.example.com", 50, 10, 5060, "tcp.order.example.com");
+        resolver.addStaticSrv("_sip._udp.order.example.com", 1, 10, 5060, "udp.order.example.com");
+
+        List<SipResolvedDestination> dests = resolver.resolve(SipUri.parse("sip:alice@" + domain)).block();
+        assertNotNull(dests);
+        assertEquals(2, dests.size());
+        // NAPTR order 10 (TCP) must stay ahead of NAPTR order 20 (UDP) despite SRV priority 50 vs 1
+        assertEquals(SipTransport.TCP, dests.get(0).transport());
+        assertEquals(SipTransport.UDP, dests.get(1).transport());
+    }
+
+    @Test
+    void testHexHostnamesNotTreatedAsIpv6() throws Exception {
+        assertFalse(resolver.isIpAddress("cafe"));
+        assertFalse(resolver.isIpAddress("deadbeef"));
+        assertTrue(resolver.isIpAddress("127.0.0.1"));
+        assertTrue(resolver.isIpAddress("::1"));
+        assertTrue(resolver.isIpAddress("[2001:db8::1]"));
+
+        InetAddress cafeIp = InetAddress.getByName("192.0.2.99");
+        resolver.addStaticAddress("proxy.cafe", cafeIp);
+        resolver.addStaticSrv("_sip._tcp.cafe", 10, 10, 5070, "proxy.cafe");
+
+        List<SipResolvedDestination> dests = resolver.resolve(SipUri.parse("sip:bob@cafe")).block();
+        assertNotNull(dests);
+        assertEquals(1, dests.size());
+        assertEquals(SipTransport.TCP, dests.get(0).transport());
+        assertEquals(5070, dests.get(0).port());
+    }
+
+    @Test
+    void testDnsCompressionPointerDecodingAndLoopGuard() {
+        // Build packet: offset 0 = "example.com\0", offset 13 = "proxy" + pointer to offset 0 (0xC0 0x00)
+        io.netty.buffer.ByteBuf packet = io.netty.buffer.Unpooled.buffer();
+        packet.writeByte(7).writeBytes("example".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        packet.writeByte(3).writeBytes("com".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        packet.writeByte(0); // ends at index 13
+        int rdataStart = packet.writerIndex();
+        packet.writeByte(5).writeBytes("proxy".getBytes(java.nio.charset.StandardCharsets.US_ASCII));
+        packet.writeByte(0xC0).writeByte(0x00);
+
+        io.netty.buffer.ByteBuf rdata = packet.slice(rdataStart, packet.writerIndex() - rdataStart);
+        try {
+            assertEquals("proxy.example.com", DefaultSipDnsResolver.readDnsName(rdata, packet));
+        } finally {
+            packet.release();
+        }
+
+        // Self-referential pointer loop must terminate cleanly without hanging
+        io.netty.buffer.ByteBuf loopPacket = io.netty.buffer.Unpooled.wrappedBuffer(new byte[]{(byte) 0xC0, 0x00});
+        try {
+            assertEquals("", DefaultSipDnsResolver.readDnsName(loopPacket, loopPacket));
+        } finally {
+            loopPacket.release();
+        }
+    }
+
+    @Test
+    void testPartialSrvTargetFailureDoesNotFailWholeLookup() throws Exception {
+        InetAddress goodIp = InetAddress.getByName("192.0.2.77");
+        resolver.addStaticAddress("good.example.com", goodIp);
+        // bad.invalid has no static address and fails DNS lookup
+        resolver.addStaticSrv("_sip._udp.partial.example.com", 10, 10, 5060, "nonexistent.invalid");
+        resolver.addStaticSrv("_sip._udp.partial.example.com", 20, 10, 5060, "good.example.com");
+
+        List<SipResolvedDestination> dests = resolver.resolve(SipUri.parse("sip:user@partial.example.com")).block();
+        assertNotNull(dests);
+        assertEquals(1, dests.size());
+        assertEquals(goodIp, dests.get(0).address().getAddress());
+    }
+
+    @Test
+    void testSipMessageTracksExplicitVsDefaultTransport() {
+        net.pilgrim.sip.model.SipRequest req = new net.pilgrim.sip.model.SipRequest(
+                net.pilgrim.sip.model.SipMethod.OPTIONS, SipUri.parse("sip:alice@example.com"));
+        assertEquals(SipTransport.UDP, req.getTransport());
+        assertFalse(req.isTransportExplicitlySet());
+
+        req.setTransport(SipTransport.TCP);
+        assertEquals(SipTransport.TCP, req.getTransport());
+        assertTrue(req.isTransportExplicitlySet());
+    }
 }

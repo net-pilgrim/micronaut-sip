@@ -18,6 +18,7 @@ import java.net.InetSocketAddress;
 import java.net.UnknownHostException;
 import java.util.*;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.regex.Pattern;
 
 /**
@@ -77,19 +78,19 @@ public class DefaultSipDnsResolver implements SipDnsResolver {
     }
 
     public void addStaticNaptr(String domain, int order, int preference, String flags, String service, String regexp, String replacement) {
-        staticNaptr.computeIfAbsent(domain.toLowerCase(Locale.ROOT), k -> new ArrayList<>())
-                .add(new NaptrRecord(order, preference, flags, service, regexp, replacement));
-        Collections.sort(staticNaptr.get(domain.toLowerCase(Locale.ROOT)));
+        String key = domain.toLowerCase(Locale.ROOT);
+        List<NaptrRecord> list = staticNaptr.computeIfAbsent(key, k -> new CopyOnWriteArrayList<>());
+        list.add(new NaptrRecord(order, preference, flags, service, regexp, replacement));
     }
 
     public void addStaticSrv(String serviceDomain, int priority, int weight, int port, String target) {
-        staticSrv.computeIfAbsent(serviceDomain.toLowerCase(Locale.ROOT), k -> new ArrayList<>())
-                .add(new SrvRecord(priority, weight, port, target));
-        Collections.sort(staticSrv.get(serviceDomain.toLowerCase(Locale.ROOT)));
+        String key = serviceDomain.toLowerCase(Locale.ROOT);
+        List<SrvRecord> list = staticSrv.computeIfAbsent(key, k -> new CopyOnWriteArrayList<>());
+        list.add(new SrvRecord(priority, weight, port, target));
     }
 
     public void addStaticAddress(String host, InetAddress address) {
-        staticAddresses.computeIfAbsent(host.toLowerCase(Locale.ROOT), k -> new ArrayList<>())
+        staticAddresses.computeIfAbsent(host.toLowerCase(Locale.ROOT), k -> new CopyOnWriteArrayList<>())
                 .add(address);
     }
 
@@ -224,12 +225,14 @@ public class DefaultSipDnsResolver implements SipDnsResolver {
                 String replacement = rec.replacement();
                 if (replacement != null && !replacement.isBlank() && !".".equals(replacement)) {
                     SipTransport finalTransport = transport;
-                    monoList.add(resolveSrv(replacement).flatMap(srvList -> {
-                        if (!srvList.isEmpty()) {
-                            return resolveFromSrvRecords(srvList, finalTransport);
-                        }
-                        return Mono.just(List.of());
-                    }));
+                    monoList.add(resolveSrv(replacement)
+                            .flatMap(srvList -> {
+                                if (!srvList.isEmpty()) {
+                                    return resolveFromSrvRecords(srvList, finalTransport);
+                                }
+                                return Mono.just(List.<SipResolvedDestination>of());
+                            })
+                            .onErrorReturn(List.of()));
                 }
             }
         }
@@ -238,6 +241,7 @@ public class DefaultSipDnsResolver implements SipDnsResolver {
             return resolveDefaultSrv(host, isSips);
         }
 
+        // Preserve RFC 3263 NAPTR order/preference (each SRV list is already sorted internally by priority/weight)
         return Mono.zip(monoList, results -> {
             List<SipResolvedDestination> combined = new ArrayList<>();
             for (Object obj : results) {
@@ -245,27 +249,32 @@ public class DefaultSipDnsResolver implements SipDnsResolver {
                 List<SipResolvedDestination> sub = (List<SipResolvedDestination>) obj;
                 combined.addAll(sub);
             }
-            Collections.sort(combined);
             return combined;
-        });
+        }).flatMap(combined -> combined.isEmpty() ? resolveDefaultSrv(host, isSips) : Mono.just(combined));
     }
 
     private Mono<List<SipResolvedDestination>> resolveFromSrvRecords(List<SrvRecord> srvRecords, SipTransport transport) {
         List<Mono<List<SipResolvedDestination>>> monoList = new ArrayList<>();
         for (SrvRecord srv : srvRecords) {
-            monoList.add(resolveAddresses(srv.target()).map(addrs -> {
-                List<SipResolvedDestination> dests = new ArrayList<>();
-                for (InetAddress addr : addrs) {
-                    dests.add(new SipResolvedDestination(
-                            new InetSocketAddress(addr, srv.port()),
-                            transport,
-                            srv.priority(),
-                            srv.weight(),
-                            60
-                    ));
-                }
-                return dests;
-            }));
+            monoList.add(resolveAddresses(srv.target())
+                    .map(addrs -> {
+                        List<SipResolvedDestination> dests = new ArrayList<>();
+                        for (InetAddress addr : addrs) {
+                            dests.add(new SipResolvedDestination(
+                                    new InetSocketAddress(addr, srv.port()),
+                                    transport,
+                                    srv.priority(),
+                                    srv.weight(),
+                                    60
+                            ));
+                        }
+                        return dests;
+                    })
+                    .onErrorResume(err -> {
+                        LOG.debug("SRV target '{}' A/AAAA lookup failed, continuing with remaining targets: {}",
+                                srv.target(), err.getMessage());
+                        return Mono.just(List.of());
+                    }));
         }
 
         return Mono.zip(monoList, results -> {
@@ -283,7 +292,9 @@ public class DefaultSipDnsResolver implements SipDnsResolver {
     private Mono<List<NaptrRecord>> resolveNaptr(String domain) {
         String key = domain.toLowerCase(Locale.ROOT);
         if (staticNaptr.containsKey(key)) {
-            return Mono.just(new ArrayList<>(staticNaptr.get(key)));
+            List<NaptrRecord> sorted = new ArrayList<>(staticNaptr.get(key));
+            Collections.sort(sorted);
+            return Mono.just(sorted);
         }
 
         return Mono.create(sink -> {
@@ -334,7 +345,9 @@ public class DefaultSipDnsResolver implements SipDnsResolver {
     private Mono<List<SrvRecord>> resolveSrv(String serviceDomain) {
         String key = serviceDomain.toLowerCase(Locale.ROOT);
         if (staticSrv.containsKey(key)) {
-            return Mono.just(new ArrayList<>(staticSrv.get(key)));
+            List<SrvRecord> sorted = new ArrayList<>(staticSrv.get(key));
+            Collections.sort(sorted);
+            return Mono.just(sorted);
         }
 
         return Mono.create(sink -> {
@@ -383,14 +396,20 @@ public class DefaultSipDnsResolver implements SipDnsResolver {
             return Mono.just(new ArrayList<>(staticAddresses.get(key)));
         }
 
-        return Mono.create(sink -> {
-            try {
-                InetAddress[] addrs = InetAddress.getAllByName(host);
-                sink.success(Arrays.asList(addrs));
-            } catch (Exception e) {
-                sink.error(e);
+        // Async Netty DNS A/AAAA resolution (avoids blocking InetAddress.getAllByName on Netty EventLoop)
+        return Mono.create(sink -> nettyResolver.resolveAll(host).addListener(future -> {
+            if (future.isSuccess()) {
+                @SuppressWarnings("unchecked")
+                List<InetAddress> addrs = (List<InetAddress>) future.getNow();
+                if (addrs == null || addrs.isEmpty()) {
+                    sink.error(new UnknownHostException("No addresses resolved for host: " + host));
+                } else {
+                    sink.success(addrs);
+                }
+            } else {
+                sink.error(future.cause() != null ? future.cause() : new UnknownHostException(host));
             }
-        });
+        }));
     }
 
     private static String readDnsString(io.netty.buffer.ByteBuf buf) {
@@ -402,23 +421,62 @@ public class DefaultSipDnsResolver implements SipDnsResolver {
         return new String(bytes, java.nio.charset.StandardCharsets.US_ASCII);
     }
 
-    private static String readDnsName(io.netty.buffer.ByteBuf buf) {
+    static String readDnsName(io.netty.buffer.ByteBuf buf) {
+        return readDnsName(buf, buf);
+    }
+
+    /**
+     * Decodes a DNS domain name with RFC 1035 §4.1.4 compression pointer ({@code 0xC0}) support
+     * and pointer-loop protection.
+     */
+    static String readDnsName(io.netty.buffer.ByteBuf buf, io.netty.buffer.ByteBuf packet) {
         StringBuilder sb = new StringBuilder();
-        while (buf.isReadable()) {
-            int len = buf.readUnsignedByte();
-            if (len == 0) break;
-            if (buf.readableBytes() < len) break;
+        io.netty.buffer.ByteBuf cursor = buf;
+        int savedReaderIndex = -1;
+        int jumps = 0;
+        final int maxJumps = 16;
+
+        while (cursor.isReadable()) {
+            int len = cursor.readUnsignedByte();
+            if (len == 0) {
+                break;
+            }
+            if ((len & 0xC0) == 0xC0) {
+                if (!cursor.isReadable() || ++jumps > maxJumps) {
+                    break;
+                }
+                int offset = ((len & 0x3F) << 8) | cursor.readUnsignedByte();
+                if (savedReaderIndex == -1) {
+                    savedReaderIndex = buf.readerIndex();
+                }
+                if (packet == null || offset < 0 || offset >= packet.writerIndex()) {
+                    break;
+                }
+                cursor = packet.slice(offset, packet.writerIndex() - offset);
+                continue;
+            }
+            if ((len & 0xC0) != 0 || cursor.readableBytes() < len) {
+                break;
+            }
             byte[] bytes = new byte[len];
-            buf.readBytes(bytes);
+            cursor.readBytes(bytes);
             if (!sb.isEmpty()) sb.append('.');
             sb.append(new String(bytes, java.nio.charset.StandardCharsets.US_ASCII));
+        }
+
+        if (savedReaderIndex != -1) {
+            buf.readerIndex(savedReaderIndex);
         }
         return sb.toString();
     }
 
-    private boolean isIpAddress(String host) {
-        if (host == null) return false;
-        return IPV4_PATTERN.matcher(host).matches() || IPV6_PATTERN.matcher(host).matches();
+    boolean isIpAddress(String host) {
+        if (host == null || host.isBlank()) return false;
+        if (IPV4_PATTERN.matcher(host).matches()) {
+            return true;
+        }
+        // RFC 4291: IPv6 literals must contain at least one colon (prevents hex hostnames like "cafe" or "deadbeef")
+        return host.indexOf(':') >= 0 && IPV6_PATTERN.matcher(host).matches();
     }
 
     private SipTransport parseTransport(String token) {

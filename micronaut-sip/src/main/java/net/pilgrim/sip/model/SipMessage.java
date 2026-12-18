@@ -16,13 +16,24 @@ public abstract class SipMessage {
     protected byte[] body = new byte[0];
     protected InetSocketAddress remoteAddress;
     protected SipTransport transport = SipTransport.UDP;
+    protected boolean transportExplicitlySet = false;
 
     public SipTransport getTransport() {
         return transport;
     }
 
+    public boolean isTransportExplicitlySet() {
+        return transportExplicitlySet;
+    }
+
     public void setTransport(SipTransport transport) {
-        this.transport = (transport != null) ? transport : SipTransport.UDP;
+        if (transport != null) {
+            this.transport = transport;
+            this.transportExplicitlySet = true;
+        } else {
+            this.transport = SipTransport.UDP;
+            this.transportExplicitlySet = false;
+        }
     }
 
     public String getSipVersion() {

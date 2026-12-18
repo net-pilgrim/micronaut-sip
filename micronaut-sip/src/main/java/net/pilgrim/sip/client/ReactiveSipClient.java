@@ -151,7 +151,9 @@ public class ReactiveSipClient {
         }
         return dnsResolver.resolvePrimary(request.getUri())
                 .flatMapMany(dest -> {
-                    if (request.getUri().getParameter("transport") == null && request.getVia() == null) {
+                    if (!request.isTransportExplicitlySet()
+                            && request.getUri().getParameter("transport") == null
+                            && request.getVia() == null) {
                         request.setTransport(dest.transport());
                     }
                     return sendWithProvisional(request, dest.address(), autoPrepareHeaders, timeout);
