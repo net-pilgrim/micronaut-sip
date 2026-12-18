@@ -198,6 +198,22 @@ class MsmlParserTest {
     }
 
     @Test
+    void parseAndSerializeDialogStartSrcAttribute() {
+        String xml = """
+                <msml version="1.1">
+                  <dialogstart target="conn:c1" id="vxml-src-1" type="application/voicexml+xml" src="classpath:vxml/sample_menu.vxml"/>
+                </msml>
+                """;
+        MsmlDocument doc = parser.parse(xml);
+        MsmlCommand.DialogStart ds = (MsmlCommand.DialogStart) doc.commands().getFirst();
+        assertTrue(ds.isVoiceXml());
+        assertEquals("classpath:vxml/sample_menu.vxml", ds.vxmlUrl());
+
+        String serialized = net.pilgrim.msml.builder.MsmlSerializer.serialize(doc);
+        assertTrue(serialized.contains("src=\"classpath:vxml/sample_menu.vxml\""));
+    }
+
+    @Test
     void parseInvalidXmlThrows() {
         assertThrows(MsmlParseException.class, () -> parser.parse(""));
         assertThrows(MsmlParseException.class, () -> parser.parse("<notmsml></notmsml>"));

@@ -69,6 +69,9 @@ public final class MsmlSerializer {
         if (ds.type() != null && !ds.type().isBlank()) {
             sb.append(" type=\"").append(escapeXml(ds.type())).append("\"");
         }
+        if (ds.vxmlUrl() != null && !ds.vxmlUrl().isBlank()) {
+            sb.append(" src=\"").append(escapeXml(ds.vxmlUrl())).append("\"");
+        }
         sb.append(">\n");
 
         if (ds.isVoiceXml()) {
@@ -243,9 +246,10 @@ public final class MsmlSerializer {
         } else {
             sb.append(">\n");
             for (Map.Entry<String, String> entry : res.data().entrySet()) {
-                sb.append(indent).append("  <").append(escapeXml(entry.getKey())).append(">")
+                String tag = sanitizeXmlTagName(entry.getKey());
+                sb.append(indent).append("  <").append(tag).append(">")
                         .append(escapeXml(entry.getValue()))
-                        .append("</").append(escapeXml(entry.getKey())).append(">\n");
+                        .append("</").append(tag).append(">\n");
             }
             sb.append(indent).append("</result>\n");
         }
@@ -261,12 +265,32 @@ public final class MsmlSerializer {
         } else {
             sb.append(">\n");
             for (Map.Entry<String, String> entry : evt.params().entrySet()) {
-                sb.append(indent).append("  <").append(escapeXml(entry.getKey())).append(">")
+                String tag = sanitizeXmlTagName(entry.getKey());
+                sb.append(indent).append("  <").append(tag).append(">")
                         .append(escapeXml(entry.getValue()))
-                        .append("</").append(escapeXml(entry.getKey())).append(">\n");
+                        .append("</").append(tag).append(">\n");
             }
             sb.append(indent).append("</event>\n");
         }
+    }
+
+    private static String sanitizeXmlTagName(String raw) {
+        if (raw == null || raw.isBlank()) {
+            return "param";
+        }
+        StringBuilder out = new StringBuilder(raw.length());
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (Character.isLetterOrDigit(c) || c == '_' || c == '-' || c == '.') {
+                out.append(c);
+            } else {
+                out.append('_');
+            }
+        }
+        if (!Character.isLetter(out.charAt(0)) && out.charAt(0) != '_') {
+            out.insert(0, '_');
+        }
+        return out.toString();
     }
 
     public static String formatDuration(Duration duration) {

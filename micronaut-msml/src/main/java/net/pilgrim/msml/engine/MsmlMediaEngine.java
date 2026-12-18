@@ -28,6 +28,12 @@ public interface MsmlMediaEngine {
     void stopDialog(String dialogId);
 
     /**
+     * Terminates all active dialogs and conference memberships for a connection (e.g. on SIP BYE).
+     */
+    default void disconnectConnection(String callId) {
+    }
+
+    /**
      * Creates a conference bridge.
      */
     MsmlResult createConference(MsmlCommand.CreateConference command);

@@ -24,12 +24,14 @@ import reactor.core.publisher.Flux;
 import reactor.core.publisher.Mono;
 import reactor.core.publisher.Sinks;
 
+import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
 import java.time.Duration;
-import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
@@ -44,18 +46,49 @@ public class MsmlClient {
 
     private final ReactiveSipClient sipClient;
     private final MsmlParser parser;
-    private final AtomicLong cseqCounter = new AtomicLong(1);
+    private final String localHost;
+    private final Map<String, ClientDialogState> dialogs = new ConcurrentHashMap<>();
     private final Sinks.Many<MsmlEvent> eventSink = Sinks.many().multicast().onBackpressureBuffer(1024, false);
 
     @Inject
     public MsmlClient(@Nullable ReactiveSipClient sipClient,
                       @Nullable MsmlParser parser) {
+        this(sipClient, parser, null);
+    }
+
+    public MsmlClient(@Nullable ReactiveSipClient sipClient,
+                      @Nullable MsmlParser parser,
+                      @Nullable String localHost) {
         this.sipClient = sipClient;
         this.parser = parser != null ? parser : new MsmlParser();
+        this.localHost = (localHost != null && !localHost.isBlank()) ? localHost.trim() : resolveDefaultLocalHost();
     }
 
     public MsmlClient(ReactiveSipClient sipClient) {
-        this(sipClient, new MsmlParser());
+        this(sipClient, new MsmlParser(), null);
+    }
+
+    /**
+     * Registers known SIP dialog identifiers (From/To headers with tags) for a call so
+     * subsequent mid-dialog INFO requests maintain exact RFC 3261 dialog tags.
+     */
+    public void registerDialog(String callId, String fromHeader, String toHeader) {
+        if (callId == null || callId.isBlank()) {
+            return;
+        }
+        ClientDialogState state = dialogs.computeIfAbsent(callId, k -> new ClientDialogState(localHost));
+        if (fromHeader != null && !fromHeader.isBlank()) {
+            state.fromHeader = fromHeader;
+        }
+        if (toHeader != null && !toHeader.isBlank()) {
+            state.toHeader = toHeader;
+        }
+    }
+
+    public void clearDialog(String callId) {
+        if (callId != null) {
+            dialogs.remove(callId);
+        }
     }
 
     // =========================================================================
@@ -81,18 +114,47 @@ public class MsmlClient {
 
         String xmlBody = MsmlSerializer.serialize(document);
         String targetUri = "sip:msml@" + destination.getHostString() + ":" + destination.getPort();
+        ClientDialogState dialog = dialogs.computeIfAbsent(callId, k -> new ClientDialogState(localHost));
+        String toHeader = dialog.toHeader != null ? dialog.toHeader : "<" + targetUri + ">";
 
         SipRequest infoReq = SipRequest.builder(SipMethod.INFO, targetUri)
                 .callId(callId)
-                .from("<sip:as-client@127.0.0.1>;tag=" + UUID.randomUUID().toString().substring(0, 8))
-                .to("<" + targetUri + ">")
-                .cseq(cseqCounter.incrementAndGet(), SipMethod.INFO)
+                .from(dialog.fromHeader)
+                .to(toHeader)
+                .cseq(dialog.cseq.incrementAndGet(), SipMethod.INFO)
                 .contentType(MsmlDocument.CONTENT_TYPE)
                 .body(xmlBody)
                 .build();
 
         return sipClient.send(infoReq, destination)
+                .doOnNext(resp -> {
+                    // Learn remote To-tag from server response so subsequent mid-dialog INFOs include it
+                    if (resp.getTo() != null && resp.getTo().contains("tag=")) {
+                        dialog.toHeader = resp.getTo();
+                    }
+                })
                 .flatMap(this::extractResultFromResponse);
+    }
+
+    private static String resolveDefaultLocalHost() {
+        try {
+            String hostAddr = InetAddress.getLocalHost().getHostAddress();
+            if (hostAddr != null && !hostAddr.isBlank()) {
+                return hostAddr;
+            }
+        } catch (Exception ignored) {
+        }
+        return "127.0.0.1";
+    }
+
+    private static final class ClientDialogState {
+        volatile String fromHeader;
+        volatile String toHeader;
+        final AtomicLong cseq = new AtomicLong(1);
+
+        ClientDialogState(String host) {
+            this.fromHeader = "<sip:as-client@" + host + ">;tag=" + UUID.randomUUID().toString().substring(0, 8);
+        }
     }
 
     private Mono<MsmlResult> extractResultFromResponse(SipResponse response) {

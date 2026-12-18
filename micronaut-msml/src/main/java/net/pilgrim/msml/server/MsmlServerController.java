@@ -8,17 +8,19 @@ import net.pilgrim.msml.builder.MsmlSerializer;
 import net.pilgrim.msml.engine.MsmlMediaEngine;
 import net.pilgrim.msml.model.MsmlCommand;
 import net.pilgrim.msml.model.MsmlDocument;
-import net.pilgrim.msml.model.MsmlTarget;
 import net.pilgrim.msml.model.result.MsmlEvent;
 import net.pilgrim.msml.model.result.MsmlResult;
 import net.pilgrim.msml.parser.MsmlParseException;
 import net.pilgrim.msml.parser.MsmlParser;
 import net.pilgrim.sip.annotation.*;
 import net.pilgrim.sip.client.ReactiveSipClient;
+import net.pilgrim.sip.model.SipMethod;
 import net.pilgrim.sip.model.SipRequest;
 import net.pilgrim.sip.model.SipResponse;
+import net.pilgrim.sip.rtp.codec.RtpCodecRegistry;
 import net.pilgrim.sip.rtp.media.RtpMediaManager;
 import net.pilgrim.sip.rtp.media.RtpMediaSession;
+import net.pilgrim.sip.sdp.SdpMessage;
 import net.pilgrim.sip.sdp.SdpNegotiator;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -29,7 +31,10 @@ import java.net.InetSocketAddress;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 
 /**
  * SIP controller for RFC 5707 Media Server Markup Language (MSML) server endpoints.
@@ -42,6 +47,7 @@ import java.util.concurrent.ConcurrentHashMap;
 public class MsmlServerController {
 
     private static final Logger LOG = LoggerFactory.getLogger(MsmlServerController.class);
+    private static final RtpCodecRegistry CODEC_REGISTRY = RtpCodecRegistry.withG711Defaults();
 
     private final MsmlMediaEngine mediaEngine;
     private final MsmlParser parser;
@@ -49,8 +55,8 @@ public class MsmlServerController {
     private final SdpNegotiator sdpNegotiator;
     private final ReactiveSipClient sipClient;
 
-    // Call-ID to remote contact/address mapping for sending in-dialog event notifications
-    private final Map<String, InetSocketAddress> callRemoteAddresses = new ConcurrentHashMap<>();
+    private final Map<String, CallDialogState> callDialogs = new ConcurrentHashMap<>();
+    private final Map<String, String> dialogToCallId = new ConcurrentHashMap<>();
 
     @Inject
     public MsmlServerController(MsmlMediaEngine mediaEngine,
@@ -82,9 +88,7 @@ public class MsmlServerController {
             return Mono.just(request.createResponse(415, "Unsupported Media Type"));
         }
 
-        if (request.getRemoteAddress() != null) {
-            callRemoteAddresses.put(callId, request.getRemoteAddress());
-        }
+        recordDialogState(callId, request, null);
 
         try {
             MsmlDocument doc = parser.parse(body);
@@ -101,6 +105,7 @@ public class MsmlServerController {
                 SipResponse response = request.createResponse(200, "OK");
                 response.getHeaders().setContentType(MsmlDocument.CONTENT_TYPE);
                 response.setBody(resultXml);
+                recordDialogState(callId, request, response);
                 return Mono.just(response);
             }
 
@@ -142,20 +147,30 @@ public class MsmlServerController {
 
         LOG.info("MSML server processing INVITE for Call-ID: {} (URI: {})", callId, request.getUri());
 
-        if (request.getRemoteAddress() != null) {
-            callRemoteAddresses.put(callId, request.getRemoteAddress());
-        }
-
         try {
             RtpMediaSession session = rtpMediaManager.getOrCreateSession(callId);
-            String answerSdp = sdpNegotiator.createAnswer(body, session.getLocalPort());
+            String sdpPart = extractSdpPart(body);
+            String answerSdp;
+
+            if (sdpPart != null) {
+                SdpMessage parsedOffer = sdpNegotiator.parse(sdpPart);
+                answerSdp = sdpNegotiator.createAnswer(parsedOffer, session.getLocalPort());
+                configureSessionFromSdp(session, parsedOffer, answerSdp);
+            } else {
+                answerSdp = sdpNegotiator.createOffer(session.getLocalPort());
+            }
+
+            SipResponse response = request.createResponse(200, "OK");
+            response.getHeaders().setContentType("application/sdp");
+            response.setBody(answerSdp);
+            recordDialogState(callId, request, response);
 
             // If MSML document was supplied in body, parse and execute initial command
             if (body != null && body.contains("<msml")) {
                 int msmlStart = body.indexOf("<msml");
-                int msmlEnd = body.indexOf("</msml>") + 7;
+                int msmlEnd = body.indexOf("</msml>");
                 if (msmlStart >= 0 && msmlEnd > msmlStart) {
-                    String msmlXml = body.substring(msmlStart, msmlEnd);
+                    String msmlXml = body.substring(msmlStart, msmlEnd + 7);
                     try {
                         MsmlDocument doc = parser.parse(msmlXml);
                         for (MsmlCommand cmd : doc.commands()) {
@@ -167,9 +182,6 @@ public class MsmlServerController {
                 }
             }
 
-            SipResponse response = request.createResponse(200, "OK");
-            response.getHeaders().setContentType("application/sdp");
-            response.setBody(answerSdp);
             return Mono.just(response);
 
         } catch (IOException e) {
@@ -179,13 +191,19 @@ public class MsmlServerController {
     }
 
     /**
-     * Handles SIP BYE releasing all media and dialog resources associated with the call session.
+     * Handles SIP BYE releasing all media, active dialogs, and conference memberships for the call.
      */
     @OnBye
     public Mono<SipResponse> onBye(SipRequest request, @SipCallId String callId) {
         LOG.info("MSML server received BYE for Call-ID: {}", callId);
-        callRemoteAddresses.remove(callId);
-        mediaEngine.stopDialog("dlg-" + callId);
+        CallDialogState state = callDialogs.remove(callId);
+        if (state != null) {
+            for (String dlgId : state.dialogIds) {
+                dialogToCallId.remove(dlgId);
+                mediaEngine.stopDialog(dlgId);
+            }
+        }
+        mediaEngine.disconnectConnection(callId);
         rtpMediaManager.terminateSession(callId);
         return Mono.just(request.createResponse(200, "OK"));
     }
@@ -193,13 +211,29 @@ public class MsmlServerController {
     private MsmlResult executeCommand(MsmlCommand cmd, String callId) {
         return switch (cmd) {
             case MsmlCommand.DialogStart ds -> {
+                String resolvedId = (ds.id() != null && !ds.id().isBlank())
+                        ? ds.id()
+                        : "dlg-" + UUID.randomUUID().toString().substring(0, 8);
+                MsmlCommand.DialogStart withId = new MsmlCommand.DialogStart(
+                        resolvedId, ds.target(), ds.type(), ds.momlDialog(), ds.vxmlUrl(), ds.inlineVxml());
+
                 RtpMediaSession session = rtpMediaManager.findSession(callId)
                         .orElseGet(() -> rtpMediaManager.findSession(ds.target().id()).orElse(null));
-                mediaEngine.executeDialog(ds, session);
-                yield MsmlResult.ok(ds.id());
+
+                dialogToCallId.put(resolvedId, callId);
+                CallDialogState state = callDialogs.get(callId);
+                if (state != null) {
+                    state.dialogIds.add(resolvedId);
+                }
+
+                mediaEngine.executeDialog(withId, session);
+                yield MsmlResult.ok(resolvedId);
             }
             case MsmlCommand.DialogEnd de -> {
-                mediaEngine.stopDialog(de.id());
+                if (de.id() != null) {
+                    dialogToCallId.remove(de.id());
+                    mediaEngine.stopDialog(de.id());
+                }
                 yield MsmlResult.ok(de.id());
             }
             case MsmlCommand.CreateConference cc -> mediaEngine.createConference(cc);
@@ -213,23 +247,142 @@ public class MsmlServerController {
 
     private void handleMediaEvent(MsmlEvent event) {
         LOG.debug("MSML engine event: {} for target id: {}", event.name(), event.id());
-        // If event corresponds to an active connection, send in-dialog INFO event if client is configured
-        if (sipClient != null && event.id() != null) {
-            String callId = event.id().startsWith("dlg-") ? event.id().substring(4) : event.id();
-            InetSocketAddress remote = callRemoteAddresses.get(callId);
-            if (remote != null) {
-                String eventXml = MsmlSerializer.serialize(event);
-                SipRequest infoReq = SipRequest.builder(net.pilgrim.sip.model.SipMethod.INFO, "sip:client@" + remote.getHostString())
-                        .callId(callId)
-                        .contentType(MsmlDocument.CONTENT_TYPE)
-                        .body(eventXml)
-                        .build();
-                sipClient.send(infoReq, remote).subscribe(
-                        resp -> LOG.debug("Delivered MSML event {} to {}", event.name(), remote),
-                        err -> LOG.debug("Could not deliver MSML event to {}: {}", remote, err.getMessage())
-                );
+        if (sipClient == null || event.id() == null) {
+            return;
+        }
+
+        String callId = dialogToCallId.get(event.id());
+        if (callId == null) {
+            callId = callDialogs.containsKey(event.id()) ? event.id() : null;
+        }
+        if (MsmlEvent.DIALOG_EXIT.equals(event.name())) {
+            dialogToCallId.remove(event.id());
+            if (callId != null) {
+                CallDialogState st = callDialogs.get(callId);
+                if (st != null) {
+                    st.dialogIds.remove(event.id());
+                }
             }
         }
+        if (callId == null) {
+            return;
+        }
+
+        CallDialogState state = callDialogs.get(callId);
+        if (state == null || state.remoteAddress == null) {
+            return;
+        }
+
+        String eventXml = MsmlSerializer.serialize(event);
+        String targetUri = state.remoteContact != null
+                ? state.remoteContact
+                : "sip:client@" + state.remoteAddress.getHostString() + ":" + state.remoteAddress.getPort();
+        String localHost = sdpNegotiator.getLocalAddress();
+        String branch = "z9hG4bK-msml-" + UUID.randomUUID().toString().substring(0, 8);
+        String fromHeader = state.localParty != null ? state.localParty : "<sip:msml@" + localHost + ">;tag=" + state.fallbackLocalTag;
+        String toHeader = state.remoteParty != null ? state.remoteParty : "<" + targetUri + ">";
+
+        SipRequest infoReq = SipRequest.builder(SipMethod.INFO, targetUri)
+                .via("SIP/2.0/UDP " + localHost + ":5060;branch=" + branch + ";rport")
+                .from(fromHeader)
+                .to(toHeader)
+                .callId(callId)
+                .cseq(state.cseq.incrementAndGet(), SipMethod.INFO)
+                .header("Max-Forwards", "70")
+                .contentType(MsmlDocument.CONTENT_TYPE)
+                .body(eventXml)
+                .build();
+
+        sipClient.send(infoReq, state.remoteAddress).subscribe(
+                resp -> LOG.debug("Delivered MSML event {} to {}", event.name(), state.remoteAddress),
+                err -> LOG.debug("Could not deliver MSML event to {}: {}", state.remoteAddress, err.getMessage())
+        );
+    }
+
+    private void recordDialogState(String callId, SipRequest request, @Nullable SipResponse response) {
+        if (callId == null || callId.isBlank()) {
+            return;
+        }
+        CallDialogState state = callDialogs.computeIfAbsent(callId, k -> new CallDialogState());
+        if (request.getRemoteAddress() != null) {
+            state.remoteAddress = request.getRemoteAddress();
+        }
+        if (request.getFrom() != null && !request.getFrom().isBlank()) {
+            state.remoteParty = request.getFrom();
+        }
+        String contact = request.getHeaders().getContact();
+        if (contact != null && !contact.isBlank()) {
+            state.remoteContact = unwrapUri(contact);
+        }
+        if (response != null && response.getTo() != null && !response.getTo().isBlank()) {
+            state.localParty = response.getTo();
+        } else if (state.localParty == null && request.getTo() != null && !request.getTo().isBlank()) {
+            state.localParty = request.getTo();
+        }
+    }
+
+    private void configureSessionFromSdp(RtpMediaSession session, SdpMessage offer, String answerSdp) {
+        SdpMessage.MediaDescription audioOffer = offer.findFirstAudioMedia();
+        if (audioOffer != null && audioOffer.getPort() > 0) {
+            String remoteIp = extractIpFromConnection(offer.getEffectiveConnection(audioOffer));
+            if (remoteIp != null) {
+                session.setRemoteAddress(new InetSocketAddress(remoteIp, audioOffer.getPort()));
+            }
+        }
+        try {
+            SdpMessage parsedAnswer = sdpNegotiator.parse(answerSdp);
+            SdpMessage.MediaDescription audioAnswer = parsedAnswer.findFirstAudioMedia();
+            if (audioAnswer != null && audioAnswer.getPort() > 0 && !audioAnswer.getFormats().isEmpty()) {
+                int pt = Integer.parseInt(audioAnswer.getFormats().getFirst());
+                CODEC_REGISTRY.createByPayloadType(pt).ifPresent(session::setCodec);
+            }
+        } catch (Exception e) {
+            LOG.debug("Could not apply negotiated codec from SDP answer: {}", e.getMessage());
+        }
+    }
+
+    private static String extractSdpPart(String body) {
+        if (body == null || body.isBlank()) {
+            return null;
+        }
+        int vIdx = body.indexOf("v=0");
+        if (vIdx < 0) {
+            return null;
+        }
+        String candidate = body.substring(vIdx);
+        // Stop at MIME boundary or embedded MSML block if multipart
+        int boundaryIdx = candidate.indexOf("\r\n--");
+        if (boundaryIdx < 0) {
+            boundaryIdx = candidate.indexOf("\n--");
+        }
+        int msmlIdx = candidate.indexOf("<msml");
+        int end = candidate.length();
+        if (boundaryIdx > 0 && boundaryIdx < end) end = boundaryIdx;
+        if (msmlIdx > 0 && msmlIdx < end) end = msmlIdx;
+        return candidate.substring(0, end).trim();
+    }
+
+    private static String extractIpFromConnection(String conn) {
+        if (conn == null || conn.isBlank()) {
+            return null;
+        }
+        String[] parts = conn.trim().split("\\s+");
+        if (parts.length >= 3) {
+            String addr = parts[2];
+            int slash = addr.indexOf('/');
+            return slash > 0 ? addr.substring(0, slash) : addr;
+        }
+        return null;
+    }
+
+    private static String unwrapUri(String headerValue) {
+        int lt = headerValue.indexOf('<');
+        int gt = headerValue.indexOf('>');
+        if (lt >= 0 && gt > lt) {
+            return headerValue.substring(lt + 1, gt).trim();
+        }
+        int semi = headerValue.indexOf(';');
+        return (semi > 0 ? headerValue.substring(0, semi) : headerValue).trim();
     }
 
     private static boolean isMsmlPayload(String contentType, String body) {
@@ -237,5 +390,15 @@ public class MsmlServerController {
             return true;
         }
         return body != null && body.trim().startsWith("<msml");
+    }
+
+    private static final class CallDialogState {
+        volatile InetSocketAddress remoteAddress;
+        volatile String remoteParty;
+        volatile String localParty;
+        volatile String remoteContact;
+        final String fallbackLocalTag = UUID.randomUUID().toString().substring(0, 8);
+        final AtomicLong cseq = new AtomicLong(100);
+        final Set<String> dialogIds = ConcurrentHashMap.newKeySet();
     }
 }

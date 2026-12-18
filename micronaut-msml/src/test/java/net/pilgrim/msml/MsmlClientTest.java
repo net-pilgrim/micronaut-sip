@@ -116,4 +116,34 @@ class MsmlClientTest {
                 })
                 .verifyComplete();
     }
+
+    @Test
+    void testMsmlClientPreservesDialogTagsAndCustomLocalHost() {
+        java.util.List<SipRequest> sentRequests = new java.util.ArrayList<>();
+        InetSocketAddress msAddress = new InetSocketAddress("192.0.2.50", 5060);
+
+        ReactiveSipClient stubClient = new ReactiveSipClient(null, null, null) {
+            @Override
+            public Mono<SipResponse> send(SipRequest request, InetSocketAddress destination) {
+                sentRequests.add(request);
+                SipResponse ok = request.createResponse(200, "OK");
+                ok.getHeaders().setTo("<sip:msml@192.0.2.50:5060>;tag=server-tag-99");
+                ok.getHeaders().setContentType(MsmlDocument.CONTENT_TYPE);
+                ok.setBody(MsmlBuilder.resultOk().toXml());
+                return Mono.just(ok);
+            }
+        };
+
+        MsmlClient client = new MsmlClient(stubClient, null, "198.51.100.10");
+
+        client.playAudio("call-tags-1", msAddress, "tone:440,100").block();
+        client.playAudio("call-tags-1", msAddress, "tone:880,100").block();
+
+        assertEquals(2, sentRequests.size());
+        SipRequest first = sentRequests.get(0);
+        SipRequest second = sentRequests.get(1);
+        assertTrue(first.getFrom().contains("198.51.100.10"), "From should use configured localHost, not hardcoded 127.0.0.1");
+        assertEquals(first.getFrom(), second.getFrom(), "Mid-dialog INFOs must preserve stable From tag");
+        assertTrue(second.getTo().contains("tag=server-tag-99"), "Subsequent mid-dialog INFO must include learned To tag");
+    }
 }

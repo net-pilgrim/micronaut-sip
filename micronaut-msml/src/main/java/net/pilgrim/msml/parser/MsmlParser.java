@@ -27,16 +27,22 @@ import javax.xml.transform.stream.StreamResult;
  */
 public class MsmlParser {
 
-    private final DocumentBuilderFactory factory;
-
     public MsmlParser() {
+        // Verify hardened parser configuration fails fast on construction
+        newHardenedDocumentBuilderFactory();
+    }
+
+    private static DocumentBuilderFactory newHardenedDocumentBuilderFactory() {
         try {
-            this.factory = DocumentBuilderFactory.newInstance();
-            this.factory.setNamespaceAware(true);
-            this.factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
-            this.factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-            this.factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
-            this.factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            DocumentBuilderFactory factory = DocumentBuilderFactory.newInstance();
+            factory.setNamespaceAware(true);
+            factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+            factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
+            factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
+            factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
+            factory.setXIncludeAware(false);
+            factory.setExpandEntityReferences(false);
+            return factory;
         } catch (Exception e) {
             throw new IllegalStateException("Failed initializing XML DocumentBuilderFactory", e);
         }
@@ -47,7 +53,7 @@ public class MsmlParser {
             throw new MsmlParseException("Cannot parse null or empty MSML content");
         }
         try {
-            DocumentBuilder builder = factory.newDocumentBuilder();
+            DocumentBuilder builder = newHardenedDocumentBuilderFactory().newDocumentBuilder();
             Document doc = builder.parse(new InputSource(new StringReader(xml.trim())));
             return parseDocument(doc);
         } catch (MsmlParseException e) {
@@ -62,7 +68,7 @@ public class MsmlParser {
             throw new MsmlParseException("InputStream must not be null");
         }
         try {
-            DocumentBuilder builder = factory.newDocumentBuilder();
+            DocumentBuilder builder = newHardenedDocumentBuilderFactory().newDocumentBuilder();
             Document doc = builder.parse(in);
             return parseDocument(doc);
         } catch (MsmlParseException e) {
@@ -117,9 +123,9 @@ public class MsmlParser {
         String id = getAttribute(elem, "id").orElse(null);
         String type = getAttribute(elem, "type").orElse(null);
 
-        // Check for child elements
+        // Check for child elements and optional VoiceXML src attribute
         List<MomlElement> momlElements = new ArrayList<>();
-        String vxmlUrl = null;
+        String vxmlUrl = getAttribute(elem, "src").orElse(null);
         String inlineVxml = null;
 
         NodeList children = elem.getChildNodes();
@@ -375,7 +381,9 @@ public class MsmlParser {
 
     private static String nodeToXmlString(Node node) {
         try {
-            Transformer transformer = TransformerFactory.newInstance().newTransformer();
+            TransformerFactory tf = TransformerFactory.newInstance();
+            tf.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
+            Transformer transformer = tf.newTransformer();
             transformer.setOutputProperty(OutputKeys.OMIT_XML_DECLARATION, "yes");
             StringWriter writer = new StringWriter();
             transformer.transform(new DOMSource(node), new StreamResult(writer));
