@@ -143,7 +143,8 @@ public class CallController extends BaseSipController {
         long delayMs = Optional.ofNullable(request.getHeaders().get("X-Pickup-Delay"))
                 .flatMap(d -> {
                     try {
-                        return Optional.of(Long.parseLong(d));
+                        long parsed = Long.parseLong(d.trim());
+                        return Optional.of(Math.max(0L, Math.min(30_000L, parsed)));
                     } catch (NumberFormatException ignored) {
                         return Optional.empty();
                     }

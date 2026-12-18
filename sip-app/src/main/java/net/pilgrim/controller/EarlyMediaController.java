@@ -118,11 +118,12 @@ public class EarlyMediaController extends BaseSipController {
 
         Optional.ofNullable(session).ifPresent(s -> s.handleProvisional(sessionProgress));
 
-        // Configure early media duration (default: 800ms)
+        // Configure early media duration (default: 800ms, bounded to [0, MAX_EARLY_MEDIA_DURATION_MS])
         long earlyMediaMs = Optional.ofNullable(request.getHeaders().get("X-Early-Media-Duration"))
                 .flatMap(d -> {
                     try {
-                        return Optional.of(Long.parseLong(d));
+                        long parsed = Long.parseLong(d.trim());
+                        return Optional.of(Math.max(0L, Math.min(MAX_EARLY_MEDIA_DURATION_MS, parsed)));
                     } catch (NumberFormatException ignored) {
                         return Optional.empty();
                     }
@@ -191,12 +192,15 @@ public class EarlyMediaController extends BaseSipController {
         return onEarlyMediaInvite(request, callId, sdpOffer, session);
     }
 
+    public static final long MAX_EARLY_MEDIA_DURATION_MS = 60_000L;
+
     /**
      * Generates a North American standard dual-frequency (440 Hz + 480 Hz) ringback tone
      * in linear PCM-16LE format (8000 Hz, mono).
      */
     public static byte[] generateRingbackTone(int durationMs) {
-        int totalSamples = (int) (8000.0 * durationMs / 1000.0);
+        long clampedMs = Math.max(0L, Math.min(MAX_EARLY_MEDIA_DURATION_MS, durationMs));
+        int totalSamples = (int) ((8000L * clampedMs) / 1000L);
         byte[] pcm = new byte[totalSamples * 2];
         for (int i = 0; i < totalSamples; i++) {
             double t = i / 8000.0;

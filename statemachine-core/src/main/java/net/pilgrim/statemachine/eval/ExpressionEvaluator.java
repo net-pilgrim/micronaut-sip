@@ -221,20 +221,27 @@ public class ExpressionEvaluator {
         }
 
         private Object parseUnary(boolean eval) {
-            skipWhitespace();
-            if (match('!')) {
-                Object val = parseUnary(eval);
-                return eval ? !isTruthy(val) : null;
+            if (++depth > MAX_RECURSION_DEPTH) {
+                throw new IllegalArgumentException("Expression exceeds maximum nesting depth of " + MAX_RECURSION_DEPTH);
             }
-            if (match('-')) {
-                Object val = parseUnary(eval);
-                return eval ? -toDouble(val) : null;
+            try {
+                skipWhitespace();
+                if (match('!')) {
+                    Object val = parseUnary(eval);
+                    return eval ? !isTruthy(val) : null;
+                }
+                if (match('-')) {
+                    Object val = parseUnary(eval);
+                    return eval ? -toDouble(val) : null;
+                }
+                if (match('+')) {
+                    Object val = parseUnary(eval);
+                    return eval ? toDouble(val) : null;
+                }
+                return parsePostfix(parsePrimary(eval), eval);
+            } finally {
+                depth--;
             }
-            if (match('+')) {
-                Object val = parseUnary(eval);
-                return eval ? toDouble(val) : null;
-            }
-            return parsePostfix(parsePrimary(eval), eval);
         }
 
         private Object parsePostfix(Object current, boolean eval) {

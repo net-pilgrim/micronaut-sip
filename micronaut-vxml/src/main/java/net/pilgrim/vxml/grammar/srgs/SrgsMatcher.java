@@ -99,6 +99,8 @@ public class SrgsMatcher {
         return false;
     }
 
+    private static final int MAX_DTMF_EXPANSIONS = 1024;
+
     private List<String> collectAllDtmfExpansions(SrgsNode node, SrgsGrammar grammar, int depth) {
         if (node == null || depth > 10) return Collections.emptyList();
 
@@ -108,7 +110,12 @@ public class SrgsMatcher {
             case SrgsOneOf oneOf -> {
                 List<String> results = new ArrayList<>();
                 for (SrgsNode child : oneOf.getItems()) {
-                    results.addAll(collectAllDtmfExpansions(child, grammar, depth + 1));
+                    for (String exp : collectAllDtmfExpansions(child, grammar, depth + 1)) {
+                        if (results.size() >= MAX_DTMF_EXPANSIONS) {
+                            yield results;
+                        }
+                        results.add(exp);
+                    }
                 }
                 yield results;
             }
@@ -117,9 +124,13 @@ public class SrgsMatcher {
                 for (SrgsNode child : seq.getNodes()) {
                     List<String> childExpansions = collectAllDtmfExpansions(child, grammar, depth + 1);
                     if (childExpansions.isEmpty()) continue;
-                    List<String> combined = new ArrayList<>();
+                    List<String> combined = new ArrayList<>(Math.min(MAX_DTMF_EXPANSIONS, results.size() * childExpansions.size()));
+                    outer:
                     for (String r : results) {
                         for (String c : childExpansions) {
+                            if (combined.size() >= MAX_DTMF_EXPANSIONS) {
+                                break outer;
+                            }
                             combined.add(r + c);
                         }
                     }

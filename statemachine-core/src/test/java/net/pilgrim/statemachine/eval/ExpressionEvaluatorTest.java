@@ -225,4 +225,13 @@ class ExpressionEvaluatorTest {
         assertEquals("Gadget", ExpressionEvaluator.evaluate("catalog.documentElement.getElementsByTagName('item')[1].textContent", scope));
         assertEquals("A1", ExpressionEvaluator.evaluate("catalog.documentElement.getElementsByTagName('item').item(0).getAttribute('code')", scope));
     }
+
+    @Test
+    void testDeeplyNestedUnaryAndParenthesesThrowInsteadOfStackOverflow() {
+        String deepUnary = "!".repeat(200) + "true";
+        assertThrows(IllegalArgumentException.class, () -> ExpressionEvaluator.evaluate(deepUnary));
+
+        String deepParens = "(".repeat(200) + "1" + ")".repeat(200);
+        assertThrows(IllegalArgumentException.class, () -> ExpressionEvaluator.evaluate(deepParens));
+    }
 }

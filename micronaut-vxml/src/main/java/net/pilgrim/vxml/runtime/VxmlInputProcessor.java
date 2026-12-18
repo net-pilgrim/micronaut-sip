@@ -218,7 +218,10 @@ final class VxmlInputProcessor {
                 return;
             }
             if (scopes.isRecordUtteranceEnabled(fieldSnapshot)) {
-                utteranceRecordingBuffer.writeBytes(pcmAudio);
+                int remaining = VxmlAudioProcessor.MAX_AUDIO_BYTES - utteranceRecordingBuffer.size();
+                if (remaining > 0) {
+                    utteranceRecordingBuffer.write(pcmAudio, 0, Math.min(pcmAudio.length, remaining));
+                }
             }
         }
 

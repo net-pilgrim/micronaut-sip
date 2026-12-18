@@ -13,6 +13,11 @@ public final class VxmlAudioProcessor {
     public static final int SAMPLE_RATE_HZ = 8000;
     public static final int BYTES_PER_SAMPLE = 2;
     public static final int BYTES_PER_MS = (SAMPLE_RATE_HZ * BYTES_PER_SAMPLE) / 1000; // 16 bytes/ms
+    public static final int MAX_AUDIO_BYTES = 10 * 1024 * 1024; // 10 MB hard cap
+    public static final long MAX_BREAK_DURATION_MS = 30_000L;
+    public static final int MAX_REPEAT_COUNT = 20;
+    public static final double MIN_SPEED = 0.25;
+    public static final double MAX_SPEED = 4.0;
 
     private VxmlAudioProcessor() {
     }
@@ -101,16 +106,19 @@ public final class VxmlAudioProcessor {
 
     /**
      * Resamples PCM-16LE audio by playback speed multiplier ({@code speed > 1.0} = faster/shorter).
+     * Speed is clamped to [{@value #MIN_SPEED}, {@value #MAX_SPEED}] and output is capped at {@value #MAX_AUDIO_BYTES} bytes.
      */
     public static byte[] applySpeed(byte[] pcm, double speed) {
         if (pcm == null || pcm.length < 2 || speed <= 0.0 || Math.abs(speed - 1.0) < 0.001) {
             return pcm != null ? pcm : new byte[0];
         }
+        double clampedSpeed = Math.max(MIN_SPEED, Math.min(MAX_SPEED, speed));
         int inSamples = pcm.length / 2;
-        int outSamples = Math.max(1, (int) Math.round(inSamples / speed));
+        int maxOutSamples = MAX_AUDIO_BYTES / 2;
+        int outSamples = (int) Math.max(1L, Math.min(maxOutSamples, Math.round(inSamples / clampedSpeed)));
         byte[] out = new byte[outSamples * 2];
         for (int i = 0; i < outSamples; i++) {
-            int srcIdx = Math.min(inSamples - 1, (int) Math.floor(i * speed));
+            int srcIdx = Math.min(inSamples - 1, (int) Math.floor(i * clampedSpeed));
             out[i * 2] = pcm[srcIdx * 2];
             out[i * 2 + 1] = pcm[srcIdx * 2 + 1];
         }
@@ -118,27 +126,32 @@ public final class VxmlAudioProcessor {
     }
 
     /**
-     * Repeats a PCM buffer {@code repeatCount} times.
+     * Repeats a PCM buffer {@code repeatCount} times (clamped to {@value #MAX_REPEAT_COUNT} and {@value #MAX_AUDIO_BYTES} bytes).
      */
     public static byte[] applyRepeat(byte[] pcm, int repeatCount) {
         if (pcm == null || pcm.length == 0 || repeatCount <= 1) {
             return pcm != null ? pcm : new byte[0];
         }
-        ByteArrayOutputStream out = new ByteArrayOutputStream(pcm.length * repeatCount);
-        for (int i = 0; i < repeatCount; i++) {
+        int clampedRepeats = Math.min(MAX_REPEAT_COUNT, repeatCount);
+        int maxRepsBySize = Math.max(1, MAX_AUDIO_BYTES / pcm.length);
+        int effectiveRepeats = Math.min(clampedRepeats, maxRepsBySize);
+        ByteArrayOutputStream out = new ByteArrayOutputStream(pcm.length * effectiveRepeats);
+        for (int i = 0; i < effectiveRepeats; i++) {
             out.writeBytes(pcm);
         }
         return out.toByteArray();
     }
 
     /**
-     * Generates zero-filled PCM-16LE silence frames for the given duration in milliseconds.
+     * Generates zero-filled PCM-16LE silence frames for the given duration in milliseconds
+     * (clamped to {@value #MAX_BREAK_DURATION_MS} ms).
      */
     public static byte[] generateSilenceMs(long durationMs) {
         if (durationMs <= 0) {
             return new byte[0];
         }
-        int bytes = (int) Math.min(Integer.MAX_VALUE / 2, durationMs * BYTES_PER_MS);
+        long clampedMs = Math.min(MAX_BREAK_DURATION_MS, durationMs);
+        int bytes = (int) Math.min(MAX_AUDIO_BYTES, clampedMs * BYTES_PER_MS);
         bytes = (bytes / 2) * 2;
         return new byte[bytes];
     }
