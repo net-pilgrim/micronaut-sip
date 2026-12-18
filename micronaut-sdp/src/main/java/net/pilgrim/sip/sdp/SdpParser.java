@@ -4,7 +4,8 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * Basic SDP parser that supports session-level fields, media sections and attributes.
+ * RFC 4566 SDP parser supporting session-level and media-level fields, per-media connection lines,
+ * {@code port/num-of-ports}, and attributes.
  */
 public final class SdpParser {
 
@@ -15,6 +16,8 @@ public final class SdpParser {
 
         SdpMessage message = new SdpMessage();
         SdpMessage.MediaDescription currentMedia = null;
+        boolean hasVersion = false;
+        int validLines = 0;
 
         String[] lines = sdpText.split("\\r?\\n");
         for (String raw : lines) {
@@ -22,17 +25,30 @@ public final class SdpParser {
                 continue;
             }
             String line = raw.trim();
-            if (line.isEmpty() || line.length() < 2 || line.charAt(1) != '=') {
+            if (line.isEmpty()) {
                 continue;
+            }
+            if (line.length() < 2 || line.charAt(1) != '=' || !Character.isLetter(line.charAt(0))) {
+                throw new IllegalArgumentException("Malformed SDP line: " + line);
             }
 
             char type = line.charAt(0);
             String value = line.substring(2).trim();
+            validLines++;
             switch (type) {
-                case 'v' -> message.setVersion(value);
+                case 'v' -> {
+                    hasVersion = true;
+                    message.setVersion(value);
+                }
                 case 'o' -> message.setOrigin(value);
                 case 's' -> message.setSessionName(value);
-                case 'c' -> message.setConnection(value);
+                case 'c' -> {
+                    if (currentMedia != null) {
+                        currentMedia.setConnection(value);
+                    } else {
+                        message.setConnection(value);
+                    }
+                }
                 case 't' -> message.setTiming(value);
                 case 'm' -> {
                     currentMedia = parseMediaLine(value);
@@ -46,9 +62,13 @@ public final class SdpParser {
                     }
                 }
                 default -> {
-                    // Ignore unsupported/unused lines in this basic implementation.
+                    // Valid RFC 4566 field type ignored by minimal model (e.g. b=, i=, u=, e=, p=, k=, r=, z=)
                 }
             }
+        }
+
+        if (!hasVersion || validLines == 0) {
+            throw new IllegalArgumentException("Invalid SDP: missing required v= version line");
         }
 
         return message;
@@ -60,11 +80,22 @@ public final class SdpParser {
             throw new IllegalArgumentException("Invalid SDP media line: " + value);
         }
         String media = parts[0].trim();
+        String portSpec = parts[1].trim();
         int port;
+        int portCount = 1;
         try {
-            port = Integer.parseInt(parts[1].trim());
+            int slash = portSpec.indexOf('/');
+            if (slash >= 0) {
+                port = Integer.parseInt(portSpec.substring(0, slash));
+                portCount = Integer.parseInt(portSpec.substring(slash + 1));
+            } else {
+                port = Integer.parseInt(portSpec);
+            }
         } catch (NumberFormatException e) {
             throw new IllegalArgumentException("Invalid SDP media port: " + value, e);
+        }
+        if (port < 0 || port > 65535 || portCount < 1) {
+            throw new IllegalArgumentException("SDP media port out of range: " + value);
         }
         String protocol = parts[2].trim();
         List<String> formats = new ArrayList<>();
@@ -74,6 +105,6 @@ public final class SdpParser {
                 formats.add(fmt);
             }
         }
-        return new SdpMessage.MediaDescription(media, port, protocol, formats);
+        return new SdpMessage.MediaDescription(media, port, portCount, protocol, formats);
     }
 }

@@ -97,6 +97,13 @@ public final class SdpMessage {
         return null;
     }
 
+    public String getEffectiveConnection(MediaDescription media) {
+        if (media != null && media.getConnection() != null && !media.getConnection().isBlank()) {
+            return media.getConnection();
+        }
+        return connection;
+    }
+
     public String getDirectionAttribute() {
         return findDirection(sessionAttributes);
     }
@@ -115,12 +122,18 @@ public final class SdpMessage {
 
         for (MediaDescription media : mediaDescriptions) {
             sb.append("m=").append(media.getMedia()).append(' ')
-                    .append(media.getPort()).append(' ')
-                    .append(media.getProtocol());
+                    .append(media.getPort());
+            if (media.getPortCount() > 1) {
+                sb.append('/').append(media.getPortCount());
+            }
+            sb.append(' ').append(media.getProtocol());
             for (String fmt : media.getFormats()) {
                 sb.append(' ').append(fmt);
             }
             sb.append("\r\n");
+            if (media.getConnection() != null && !media.getConnection().isBlank()) {
+                sb.append("c=").append(media.getConnection()).append("\r\n");
+            }
             for (String attr : media.getAttributes()) {
                 sb.append("a=").append(attr).append("\r\n");
             }
@@ -141,13 +154,20 @@ public final class SdpMessage {
     public static final class MediaDescription {
         private final String media;
         private final int port;
+        private final int portCount;
         private final String protocol;
+        private String connection;
         private final List<String> formats = new ArrayList<>();
         private final List<String> attributes = new ArrayList<>();
 
         public MediaDescription(String media, int port, String protocol, List<String> formats) {
+            this(media, port, 1, protocol, formats);
+        }
+
+        public MediaDescription(String media, int port, int portCount, String protocol, List<String> formats) {
             this.media = media;
             this.port = port;
+            this.portCount = Math.max(1, portCount);
             this.protocol = protocol;
             if (formats != null) {
                 this.formats.addAll(formats);
@@ -162,8 +182,22 @@ public final class SdpMessage {
             return port;
         }
 
+        public int getPortCount() {
+            return portCount;
+        }
+
         public String getProtocol() {
             return protocol;
+        }
+
+        public String getConnection() {
+            return connection;
+        }
+
+        public void setConnection(String connection) {
+            if (connection != null && !connection.isBlank()) {
+                this.connection = connection.trim();
+            }
         }
 
         public List<String> getFormats() {
