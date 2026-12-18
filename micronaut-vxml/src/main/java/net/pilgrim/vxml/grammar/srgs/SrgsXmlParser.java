@@ -3,8 +3,10 @@ package net.pilgrim.vxml.grammar.srgs;
 import org.w3c.dom.*;
 import org.xml.sax.InputSource;
 
+import javax.xml.XMLConstants;
 import javax.xml.parsers.DocumentBuilder;
 import javax.xml.parsers.DocumentBuilderFactory;
+import javax.xml.parsers.ParserConfigurationException;
 import java.io.StringReader;
 import java.util.*;
 
@@ -19,12 +21,14 @@ public class SrgsXmlParser {
         this.factory = DocumentBuilderFactory.newInstance();
         this.factory.setNamespaceAware(true);
         try {
+            this.factory.setFeature(XMLConstants.FEATURE_SECURE_PROCESSING, true);
             this.factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
             this.factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
             this.factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
             this.factory.setXIncludeAware(false);
             this.factory.setExpandEntityReferences(false);
-        } catch (Exception ignored) {
+        } catch (ParserConfigurationException e) {
+            throw new IllegalStateException("Failed to configure XXE-hardened SRGS DocumentBuilderFactory", e);
         }
     }
 

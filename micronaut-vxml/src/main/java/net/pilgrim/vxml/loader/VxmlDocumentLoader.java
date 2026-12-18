@@ -10,17 +10,14 @@ import net.pilgrim.vxml.storage.NetworkAddressGuard;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.ByteArrayOutputStream;
 import java.io.FileNotFoundException;
 import java.io.InputStream;
-import java.net.HttpURLConnection;
-import java.net.InetAddress;
 import java.net.URI;
-import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.Map;
 
 /**
  * Loads and parses VoiceXML documents from inline XML, classpath resources,
@@ -113,12 +110,14 @@ public class VxmlDocumentLoader {
     private final ResourceResolver resourceResolver = new ResourceResolver();
 
     private String loadRawFromClasspath(String resourcePath) throws Exception {
-        String normalized = resourcePath.startsWith("/") ? resourcePath.substring(1) : resourcePath;
+        String normalized = NetworkAddressGuard.validateClasspathPath(
+                resourcePath, NetworkAddressGuard.DEFAULT_CLASSPATH_PREFIXES);
         InputStream is = resourceResolver.getResourceAsStream("classpath:" + normalized)
                 .orElseThrow(() -> new FileNotFoundException("VoiceXML classpath resource not found: " + resourcePath));
 
         try (InputStream in = is) {
-            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
+            byte[] bytes = NetworkAddressGuard.readBounded(in, config.getMaxDocumentSizeBytes());
+            return new String(bytes, StandardCharsets.UTF_8);
         }
     }
 
@@ -171,49 +170,24 @@ public class VxmlDocumentLoader {
             throw new IllegalArgumentException("Invalid HTTP URL host: " + urlString);
         }
 
-        if (!config.getAllowedHosts().isEmpty() && !config.getAllowedHosts().contains(host.toLowerCase())) {
-            throw new SecurityException("Host not in allowed hosts list: " + host);
-        }
+        NetworkAddressGuard.assertAllowedHost(host, config.getAllowedHosts());
 
-        if (config.isSsrfProtectionEnabled()) {
-            NetworkAddressGuard.assertPublicHost(host);
-        }
-
-        URL url = uri.toURL();
-        HttpURLConnection conn = (HttpURLConnection) url.openConnection();
-        conn.setInstanceFollowRedirects(false);
-        conn.setConnectTimeout(config.getHttpConnectTimeoutMs());
-        conn.setReadTimeout(config.getHttpReadTimeoutMs());
-        conn.setRequestProperty("Accept", "application/voicexml+xml, text/xml, application/xml, */*");
-
-        int responseCode = conn.getResponseCode();
+        NetworkAddressGuard.HttpFetchResult result = NetworkAddressGuard.fetchPinned(
+                uri,
+                config.isSsrfProtectionEnabled(),
+                config.getHttpConnectTimeoutMs(),
+                config.getHttpReadTimeoutMs(),
+                config.getMaxDocumentSizeBytes(),
+                Map.of("Accept", "application/voicexml+xml, text/xml, application/xml, */*")
+        );
+        int responseCode = result.statusCode();
         if (responseCode == 404) {
             throw new FileNotFoundException("Remote VoiceXML document not found: " + urlString);
-        }
-        if (responseCode >= 300 && responseCode < 400) {
-            throw new SecurityException("HTTP redirects are not followed for security: " + responseCode);
         }
         if (responseCode != 200) {
             throw new IllegalArgumentException("HTTP error " + responseCode + " loading VoiceXML: " + urlString);
         }
-
-        int maxDocSize = config.getMaxDocumentSizeBytes();
-        try (InputStream in = conn.getInputStream();
-             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[8192];
-            int read;
-            int total = 0;
-            while ((read = in.read(buf)) != -1) {
-                total += read;
-                if (total > maxDocSize) {
-                    throw new IllegalArgumentException("Remote VoiceXML document exceeds maximum size: " + maxDocSize);
-                }
-                out.write(buf, 0, read);
-            }
-            return out.toString(StandardCharsets.UTF_8);
-        } finally {
-            conn.disconnect();
-        }
+        return new String(result.body(), StandardCharsets.UTF_8);
     }
 
 

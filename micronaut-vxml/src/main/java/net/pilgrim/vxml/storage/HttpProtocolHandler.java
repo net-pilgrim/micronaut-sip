@@ -1,31 +1,38 @@
 package net.pilgrim.vxml.storage;
 
+import io.micronaut.core.annotation.Nullable;
+import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
+import net.pilgrim.vxml.config.VxmlConfiguration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.net.URI;
-import java.net.http.HttpClient;
-import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.time.Duration;
+import java.util.Map;
 import java.util.Objects;
 
 /**
- * Protocol handler for remote HTTP and HTTPS audio resources.
+ * Protocol handler for remote HTTP and HTTPS audio resources enforcing {@link VxmlConfiguration}
+ * SSRF, allowlist, and size controls with DNS-pinned outbound connections.
  */
 @Singleton
 public class HttpProtocolHandler implements MediaProtocolHandler {
 
     private static final Logger LOG = LoggerFactory.getLogger(HttpProtocolHandler.class);
-    private static final long MAX_AUDIO_BYTES = 10 * 1024 * 1024;
+    private static final int MAX_AUDIO_BYTES = 10 * 1024 * 1024;
 
-    private final HttpClient httpClient = HttpClient.newBuilder()
-            .connectTimeout(Duration.ofSeconds(5))
-            .build();
+    private final VxmlConfiguration config;
+
+    public HttpProtocolHandler() {
+        this(new VxmlConfiguration());
+    }
+
+    @Inject
+    public HttpProtocolHandler(@Nullable VxmlConfiguration config) {
+        this.config = config != null ? config : new VxmlConfiguration();
+    }
 
     @Override
     public String getScheme() {
@@ -42,45 +49,33 @@ public class HttpProtocolHandler implements MediaProtocolHandler {
     @Override
     public byte[] read(URI uri) throws IOException {
         Objects.requireNonNull(uri, "uri must not be null");
+        if (!config.isHttpEnabled()) {
+            throw new SecurityException("HTTP loading disabled by vxml.http-enabled=false");
+        }
         String host = uri.getHost();
         if (host == null || host.isBlank()) {
             throw new SecurityException("Invalid URI host: " + uri);
         }
 
-        NetworkAddressGuard.assertPublicHost(host);
+        NetworkAddressGuard.assertAllowedHost(host, config.getAllowedHosts());
 
-        try {
-            HttpRequest req = HttpRequest.newBuilder(uri)
-                    .timeout(Duration.ofSeconds(10))
-                    .GET()
-                    .build();
-            HttpResponse<InputStream> resp = httpClient.send(req, HttpResponse.BodyHandlers.ofInputStream());
-            if (resp.statusCode() == 200) {
-                try (InputStream in = resp.body()) {
-                    return readBounded(in, (int) MAX_AUDIO_BYTES);
-                }
-            } else {
-                LOG.warn("HTTP audio fetch for {} returned status {}", uri, resp.statusCode());
-                return new byte[0];
-            }
-        } catch (InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IOException("HTTP audio fetch interrupted for " + uri, e);
+        int maxBytes = Math.min(MAX_AUDIO_BYTES, Math.max(1, config.getMaxDocumentSizeBytes()));
+        NetworkAddressGuard.HttpFetchResult result = NetworkAddressGuard.fetchPinned(
+                uri,
+                config.isSsrfProtectionEnabled(),
+                config.getHttpConnectTimeoutMs(),
+                config.getHttpReadTimeoutMs(),
+                maxBytes,
+                Map.of()
+        );
+        if (result.statusCode() == 200) {
+            return result.body();
         }
+        LOG.warn("HTTP audio fetch for {} returned status {}", uri, result.statusCode());
+        return new byte[0];
     }
 
     static byte[] readBounded(InputStream in, int maxBytes) throws IOException {
-        ByteArrayOutputStream buffer = new ByteArrayOutputStream();
-        byte[] data = new byte[8192];
-        long totalBytes = 0;
-        int nRead;
-        while ((nRead = in.read(data, 0, data.length)) != -1) {
-            totalBytes += nRead;
-            if (totalBytes > maxBytes) {
-                throw new IOException("HTTP response exceeds max size: " + maxBytes);
-            }
-            buffer.write(data, 0, nRead);
-        }
-        return buffer.toByteArray();
+        return NetworkAddressGuard.readBounded(in, maxBytes);
     }
 }

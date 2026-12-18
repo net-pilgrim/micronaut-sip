@@ -114,11 +114,11 @@ public class AnnouncementAudioLoader implements VxmlAudioLoader {
         audioSources.put("provisioned", provSource);
 
         AudioSource classpathSource = (uri) -> {
-            String resourcePath = uri.startsWith("classpath:") ? uri.substring(10) :
-                                  uri.startsWith("resource:") ? uri.substring(9) : uri;
-            if (!resourcePath.startsWith("/")) {
-                resourcePath = "/" + resourcePath;
-            }
+            String rawPath = uri.startsWith("classpath:") ? uri.substring(10) :
+                             uri.startsWith("resource:") ? uri.substring(9) : uri;
+            String normalized = NetworkAddressGuard.validateClasspathPath(
+                    rawPath, NetworkAddressGuard.DEFAULT_CLASSPATH_PREFIXES);
+            String resourcePath = "/" + normalized;
             InputStream in = getClass().getResourceAsStream(resourcePath);
             if (in == null) {
                 throw new FileNotFoundException("Classpath announcement resource not found: " + resourcePath);
@@ -194,10 +194,12 @@ public class AnnouncementAudioLoader implements VxmlAudioLoader {
         if (cached != null) {
             return cached;
         }
-        InputStream directIn = getClass().getResourceAsStream("/" + uri);
-        if (directIn != null) {
-            try (directIn) {
-                return decodeWavOrPcm(readBoundedStream(directIn, config.getMaxAudioSizeBytes()));
+        if (NetworkAddressGuard.isAllowedClasspathPath(uri)) {
+            InputStream directIn = getClass().getResourceAsStream("/" + uri);
+            if (directIn != null) {
+                try (directIn) {
+                    return decodeWavOrPcm(readBoundedStream(directIn, config.getMaxAudioSizeBytes()));
+                }
             }
         }
 
@@ -208,35 +210,23 @@ public class AnnouncementAudioLoader implements VxmlAudioLoader {
         URI uri = URI.create(uriStr);
         validateHttpUrl(uri);
 
-        URL url = uri.toURL();
-        URLConnection rawConn = url.openConnection();
-        if (!(rawConn instanceof HttpURLConnection httpConn)) {
-            throw new SecurityException("Unsupported connection protocol for " + uriStr);
-        }
+        NetworkAddressGuard.HttpFetchResult result = NetworkAddressGuard.fetchPinned(
+                uri,
+                config.isSsrfProtectionEnabled(),
+                config.getHttpConnectTimeoutMs(),
+                config.getHttpReadTimeoutMs(),
+                config.getMaxAudioSizeBytes(),
+                Map.of("User-Agent", "Micronaut-NetAnn/1.0")
+        );
 
-        httpConn.setConnectTimeout(config.getHttpConnectTimeoutMs());
-        httpConn.setReadTimeout(config.getHttpReadTimeoutMs());
-        httpConn.setInstanceFollowRedirects(false);
-        httpConn.setRequestProperty("User-Agent", "Micronaut-NetAnn/1.0");
-
-        int status = httpConn.getResponseCode();
+        int status = result.statusCode();
         if (status == HttpURLConnection.HTTP_NOT_FOUND) {
             throw new FileNotFoundException("Remote audio prompt not found: " + uriStr);
         }
         if (status < 200 || status >= 300) {
             throw new IOException("Remote audio server returned HTTP " + status + " for " + uriStr);
         }
-
-        long contentLength = httpConn.getContentLengthLong();
-        if (contentLength > config.getMaxAudioSizeBytes()) {
-            throw new IOException("Remote audio prompt size (" + contentLength + " bytes) exceeds maximum configured limit ("
-                    + config.getMaxAudioSizeBytes() + " bytes)");
-        }
-
-        try (InputStream in = httpConn.getInputStream()) {
-            byte[] data = readBoundedStream(in, config.getMaxAudioSizeBytes());
-            return decodeWavOrPcm(data);
-        }
+        return decodeWavOrPcm(result.body());
     }
 
     private void validateHttpUrl(URI uri) throws SecurityException {
@@ -254,26 +244,7 @@ public class AnnouncementAudioLoader implements VxmlAudioLoader {
             throw new SecurityException("Missing host in HTTP audio URL: " + uri);
         }
 
-        // Host allowlist check (if configured)
-        if (!config.getAllowedHosts().isEmpty()) {
-            boolean allowed = false;
-            String lowerHost = host.toLowerCase(Locale.ROOT);
-            for (String allowedHost : config.getAllowedHosts()) {
-                String lowerAllowed = allowedHost.trim().toLowerCase(Locale.ROOT);
-                if (lowerHost.equals(lowerAllowed) || lowerHost.endsWith("." + lowerAllowed)) {
-                    allowed = true;
-                    break;
-                }
-            }
-            if (!allowed) {
-                throw new SecurityException("Host '" + host + "' is not permitted by allowed-hosts configuration");
-            }
-        }
-
-        // SSRF protection: DNS resolution and private/loopback/metadata IP blocking
-        if (config.isSsrfProtectionEnabled()) {
-            NetworkAddressGuard.assertPublicHost(host);
-        }
+        NetworkAddressGuard.assertAllowedHost(host, config.getAllowedHosts());
     }
 
 
