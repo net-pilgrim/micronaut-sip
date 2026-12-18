@@ -11,12 +11,13 @@ public class M3uaParameter {
     public static final int TAG_NETWORK_APPEARANCE = 0x0200;
     public static final int TAG_PROTOCOL_DATA = 0x0210;
     public static final int TAG_ROUTING_CONTEXT = 0x0006;
-    public static final int TAG_CORRELATION_ID = 0x0013;
-    public static final int TAG_TRAFFIC_MODE_TYPE = 0x0011;
+    public static final int TAG_DIAGNOSTIC_INFO = 0x0007;
+    public static final int TAG_HEARTBEAT_DATA = 0x0009;
     public static final int TAG_ERROR_CODE = 0x000C;
     public static final int TAG_STATUS = 0x000D;
+    public static final int TAG_TRAFFIC_MODE_TYPE = 0x0011;
+    public static final int TAG_CORRELATION_ID = 0x0013;
     public static final int TAG_ASP_IDENTIFIER = 0x0212;
-    public static final int TAG_DIAGNOSTIC_INFO = 0x0007;
 
     private final int tag;
     private final byte[] value;

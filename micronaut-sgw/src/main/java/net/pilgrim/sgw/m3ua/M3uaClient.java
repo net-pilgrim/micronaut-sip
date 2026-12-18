@@ -246,7 +246,7 @@ public class M3uaClient implements Closeable {
             if (msg.getMessageType() == M3uaMessage.TYPE_ASPUP_ACK) {
                 aspUpFuture.complete(null);
             } else if (msg.getMessageType() == M3uaMessage.TYPE_BEAT) {
-                sendRaw(M3uaCodec.encode(M3uaMessage.beatAck()));
+                sendRaw(M3uaCodec.encode(M3uaMessage.beatAck(msg)));
             }
         }
         // ASPTM
@@ -257,18 +257,13 @@ public class M3uaClient implements Closeable {
         }
         // TRANSFER (DATA)
         else if (msg.getMessageClass() == M3uaMessage.CLASS_TRANSFER && msg.getMessageType() == M3uaMessage.TYPE_DATA) {
-            msg.findParameter(M3uaParameter.TAG_PROTOCOL_DATA).ifPresent(param -> {
-                byte[] protoData = param.getValue();
-                if (protoData.length > 12) {
-                    byte[] sccpBytes = new byte[protoData.length - 12];
-                    System.arraycopy(protoData, 12, sccpBytes, 0, sccpBytes.length);
-                    try {
-                        SccpMessage sccp = SccpCodec.decode(sccpBytes);
-                        TcapMessage tcap = TcapBerCodec.decode(sccp.getUserData());
-                        dispatchTcapResponse(tcap);
-                    } catch (Exception e) {
-                        LOG.warn("Failed decoding SCCP/TCAP payload from M3UA DATA: {}", e.getMessage());
-                    }
+            msg.parseProtocolData().ifPresent(pd -> {
+                try {
+                    SccpMessage sccp = SccpCodec.decode(pd.userData());
+                    TcapMessage tcap = TcapBerCodec.decode(sccp.getUserData());
+                    dispatchTcapResponse(tcap);
+                } catch (Exception e) {
+                    LOG.warn("Failed decoding SCCP/TCAP payload from M3UA DATA: {}", e.getMessage());
                 }
             });
         }

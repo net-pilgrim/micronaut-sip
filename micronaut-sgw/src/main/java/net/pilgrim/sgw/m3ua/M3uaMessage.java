@@ -58,6 +58,14 @@ public class M3uaMessage {
         return new M3uaMessage(CLASS_ASPSM, TYPE_ASPUP_ACK);
     }
 
+    public static M3uaMessage aspDown() {
+        return new M3uaMessage(CLASS_ASPSM, TYPE_ASPDN);
+    }
+
+    public static M3uaMessage aspDownAck() {
+        return new M3uaMessage(CLASS_ASPSM, TYPE_ASPDN_ACK);
+    }
+
     public static M3uaMessage aspActive(int trafficModeType) {
         M3uaMessage msg = new M3uaMessage(CLASS_ASPTM, TYPE_ASPAC);
         msg.addParameter(M3uaParameter.ofInt(M3uaParameter.TAG_TRAFFIC_MODE_TYPE, trafficModeType));
@@ -68,12 +76,64 @@ public class M3uaMessage {
         return new M3uaMessage(CLASS_ASPTM, TYPE_ASPAC_ACK);
     }
 
+    public static M3uaMessage aspInactive() {
+        return new M3uaMessage(CLASS_ASPTM, TYPE_ASPIA);
+    }
+
+    public static M3uaMessage aspInactiveAck() {
+        return new M3uaMessage(CLASS_ASPTM, TYPE_ASPIA_ACK);
+    }
+
+    public static M3uaMessage notify(int statusType, int statusInfo) {
+        M3uaMessage msg = new M3uaMessage(CLASS_MGMT, TYPE_NTFY);
+        msg.addParameter(M3uaParameter.ofInt(M3uaParameter.TAG_STATUS, ((statusType & 0xFFFF) << 16) | (statusInfo & 0xFFFF)));
+        return msg;
+    }
+
     public static M3uaMessage beat() {
         return new M3uaMessage(CLASS_ASPSM, TYPE_BEAT);
     }
 
+    public static M3uaMessage beat(byte[] heartbeatData) {
+        M3uaMessage msg = beat();
+        if (heartbeatData != null && heartbeatData.length > 0) {
+            msg.addParameter(new M3uaParameter(M3uaParameter.TAG_HEARTBEAT_DATA, heartbeatData));
+        }
+        return msg;
+    }
+
     public static M3uaMessage beatAck() {
         return new M3uaMessage(CLASS_ASPSM, TYPE_BEAT_ACK);
+    }
+
+    /**
+     * Builds an RFC 4666 §3.5.6 BEAT_ACK echoing any Heartbeat Data TLV from the received BEAT.
+     */
+    public static M3uaMessage beatAck(M3uaMessage beat) {
+        M3uaMessage ack = beatAck();
+        if (beat != null) {
+            beat.findParameter(M3uaParameter.TAG_HEARTBEAT_DATA)
+                    .ifPresent(p -> ack.addParameter(new M3uaParameter(M3uaParameter.TAG_HEARTBEAT_DATA, p.getValue().clone())));
+        }
+        return ack;
+    }
+
+    public record ProtocolData(int opc, int dpc, int si, int ni, int mp, int sls, byte[] userData) {}
+
+    public Optional<ProtocolData> parseProtocolData() {
+        Optional<M3uaParameter> param = findParameter(M3uaParameter.TAG_PROTOCOL_DATA);
+        if (param.isEmpty() || param.get().getValue().length <= 12) {
+            return Optional.empty();
+        }
+        byte[] pd = param.get().getValue();
+        int opc = ((pd[0] & 0xFF) << 24) | ((pd[1] & 0xFF) << 16) | ((pd[2] & 0xFF) << 8) | (pd[3] & 0xFF);
+        int dpc = ((pd[4] & 0xFF) << 24) | ((pd[5] & 0xFF) << 16) | ((pd[6] & 0xFF) << 8) | (pd[7] & 0xFF);
+        int si = pd[8] & 0xFF;
+        int ni = pd[9] & 0xFF;
+        int mp = pd[10] & 0xFF;
+        int sls = pd[11] & 0xFF;
+        byte[] userData = Arrays.copyOfRange(pd, 12, pd.length);
+        return Optional.of(new ProtocolData(opc, dpc, si, ni, mp, sls, userData));
     }
 
     public static M3uaMessage data(int opc, int dpc, int si, int ni, int mp, int sls, byte[] sccpData) {

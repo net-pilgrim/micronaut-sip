@@ -561,7 +561,12 @@ public final class TcapBerCodec {
             } else if (opcode == InapCamelCodec.OP_PLAY_ANNOUNCEMENT) {
                 InapCamelCodec.PlayAnnouncementData pa = InapCamelCodec.decodePlayAnnouncement(paramTlv);
                 map.put("messageId", pa.messageId());
+                if (pa.announcementText() != null) map.put("announcementText", pa.announcementText());
+                map.put("numberOfLoops", pa.numberOfLoops());
                 map.put("numberOfRepetitions", pa.numberOfLoops());
+                if (pa.duration() > 0) map.put("duration", pa.duration());
+                map.put("disconnectFromIpForbidden", pa.disconnectFromIpForbidden());
+                map.put("requestAnnouncementComplete", pa.requestAnnouncementComplete());
                 map.put("requestAnnouncementCompleteNotification", pa.requestAnnouncementComplete());
             } else if (opcode == InapCamelCodec.OP_PROMPT_AND_COLLECT_USER_INFORMATION) {
                 InapCamelCodec.PromptAndCollectData pc = InapCamelCodec.decodePromptAndCollectUserInfo(paramTlv);
@@ -578,7 +583,7 @@ public final class TcapBerCodec {
 
     private static BerTlv encodeParametersFromMap(int opcode, Map<String, Object> params) {
         if (opcode == InapCamelCodec.OP_INITIAL_DP) {
-            int serviceKey = params.get("serviceKey") instanceof Number n ? n.intValue() : 1;
+            int serviceKey = intParam(params, "serviceKey", 1);
             String called = Objects.toString(params.get("calledPartyNumber"), "1234");
             String calling = Objects.toString(params.get("callingPartyNumber"), "5678");
             return InapCamelCodec.encodeInitialDP(serviceKey, called, calling);
@@ -586,21 +591,50 @@ public final class TcapBerCodec {
             String dest = Objects.toString(params.get("destinationRoutingAddress"), "1234");
             return InapCamelCodec.encodeConnect(dest);
         } else if (opcode == InapCamelCodec.OP_RELEASE_CALL) {
-            int cause = params.get("cause") instanceof Number n ? n.intValue() : 31;
+            int cause = intParam(params, "cause", 31);
             return InapCamelCodec.encodeReleaseCall(cause);
         } else if (opcode == InapCamelCodec.OP_APPLY_CHARGING) {
-            int maxDuration = params.get("maxCallPeriodDuration") instanceof Number n ? n.intValue() : 60;
+            int maxDuration = intParam(params, "maxCallPeriodDuration", 60);
             return InapCamelCodec.encodeApplyCharging(maxDuration);
         } else if (opcode == InapCamelCodec.OP_PLAY_ANNOUNCEMENT) {
-            int msgId = params.get("messageId") instanceof Number n ? n.intValue() : 1;
-            return InapCamelCodec.encodePlayAnnouncement(msgId, 1, true);
+            Integer msgId = params.containsKey("messageId") ? intParam(params, "messageId", 1) : 1;
+            String text = params.get("announcementText") != null ? String.valueOf(params.get("announcementText")) : null;
+            int loops = params.containsKey("numberOfLoops")
+                    ? intParam(params, "numberOfLoops", 1)
+                    : intParam(params, "numberOfRepetitions", 1);
+            Integer duration = params.containsKey("duration") ? intParam(params, "duration", 0) : null;
+            boolean disconnectForbidden = boolParam(params, "disconnectFromIpForbidden", true);
+            boolean requestComplete = params.containsKey("requestAnnouncementComplete")
+                    ? boolParam(params, "requestAnnouncementComplete", true)
+                    : boolParam(params, "requestAnnouncementCompleteNotification", true);
+            return InapCamelCodec.encodePlayAnnouncement(msgId, text, loops, duration, disconnectForbidden, requestComplete);
         } else if (opcode == InapCamelCodec.OP_PROMPT_AND_COLLECT_USER_INFORMATION) {
-            int msgId = params.get("messageId") instanceof Number n ? n.intValue() : 1;
-            int minDigits = params.get("minDigits") instanceof Number n ? n.intValue() : 1;
-            int maxDigits = params.get("maxDigits") instanceof Number n ? n.intValue() : 4;
+            int msgId = intParam(params, "messageId", 1);
+            int minDigits = intParam(params, "minDigits", 1);
+            int maxDigits = intParam(params, "maxDigits", 4);
             String endDigit = Objects.toString(params.get("endOfReplyDigit"), "#");
             return InapCamelCodec.encodePromptAndCollectUserInfo(msgId, minDigits, maxDigits, endDigit);
         }
         return BerCodec.sequence();
+    }
+
+    private static int intParam(Map<String, Object> params, String key, int defaultValue) {
+        Object val = params.get(key);
+        if (val instanceof Number n) return n.intValue();
+        if (val instanceof String s && !s.isBlank()) {
+            try {
+                return Integer.parseInt(s.trim());
+            } catch (NumberFormatException ignored) {}
+        }
+        return defaultValue;
+    }
+
+    private static boolean boolParam(Map<String, Object> params, String key, boolean defaultValue) {
+        Object val = params.get(key);
+        if (val instanceof Boolean b) return b;
+        if (val instanceof String s && !s.isBlank()) {
+            return Boolean.parseBoolean(s.trim());
+        }
+        return defaultValue;
     }
 }
