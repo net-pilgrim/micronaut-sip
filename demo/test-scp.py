@@ -83,10 +83,11 @@ def test_tcap_sip(host, port, called="33612345678", calling="33698765432"):
         sock.close()
 
 
-def test_m3ua(host, port, called="33612345678", calling="33698765432"):
-    print(f"[*] Testing M3UA (SIGTRAN) SCP at {host}:{port}")
+def test_m3ua(host, port, transport="sctp", called="33612345678", calling="33698765432"):
+    print(f"[*] Testing M3UA (SIGTRAN over {transport.upper()}) SCP at {host}:{port}")
 
-    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    proto = getattr(socket, "IPPROTO_SCTP", 132) if transport.lower() == "sctp" else 0
+    sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM, proto)
     sock.settimeout(5.0)
 
     try:
@@ -121,9 +122,10 @@ def test_m3ua(host, port, called="33612345678", calling="33698765432"):
         print("[+] Handshake: ASPAC_ACK verified (Association ACTIVE)")
 
         # 3. Send DATA with SCCP UDT + TCAP Begin
-        tcap_begin = bytes.fromhex("62194804010203046c11a10f020101020100300780010182029133")
-        # SCCP UDT: Type=0x09, Class=0x00, Ptr1=3, Ptr2=6, Ptr3=9
-        sccp = bytes([0x09, 0x00, 0x03, 0x06, 0x09, 0x02, 0x42, 0x92, 0x02, 0x42, 0x93, len(tcap_begin)]) + tcap_begin
+        otid_hex = "01020304"
+        tcap_begin = bytes.fromhex(f"62194804{otid_hex}6c11a10f020101020100300780010182029133")
+        # SCCP UDT: Type=0x09, Class=0x00, Ptr1=3, Ptr2=5, Ptr3=7
+        sccp = bytes([0x09, 0x00, 0x03, 0x05, 0x07, 0x02, 0x42, 0x92, 0x02, 0x42, 0x93, len(tcap_begin)]) + tcap_begin
         # Protocol Data: OPC(4), DPC(4), SI(1=0x03), NI(1), MP(1), SLS(1) + SCCP
         proto_data = struct.pack("!II BBBB", 1, 2, 3, 2, 0, 0) + sccp
         # M3UA TLV Tag 0x0210
@@ -133,12 +135,20 @@ def test_m3ua(host, port, called="33612345678", calling="33698765432"):
         m3ua_data = struct.pack("!BBBB I", 1, 0, 1, 1, 8 + len(m3ua_param)) + m3ua_param
 
         sock.sendall(m3ua_data)
-        header = sock.recv(8)
-        v, r, cls, msg_type, length = struct.unpack("!BBBB I", header)
+        resp = sock.recv(4096)
+        v, r, cls, msg_type, length = struct.unpack("!BBBB I", resp[:8])
         print(f"[+] Received M3UA DATA: Class={cls}, Type={msg_type}, Length={length}")
-        if length > 8:
-            body = sock.recv(length - 8)
-            print(f"[+] Received M3UA DATA payload ({len(body)} bytes)")
+        body = resp[8:]
+        while len(body) < length - 8:
+            chunk = sock.recv((length - 8) - len(body))
+            if not chunk:
+                break
+            body += chunk
+        print(f"[+] Received M3UA DATA payload ({len(body)} bytes)")
+        if bytes.fromhex(f"4904{otid_hex}") not in body:
+            print(f"[-] Expected echoed TCAP DTID {otid_hex} in response body")
+            return False
+        print(f"[+] Verified echoed TCAP DTID={otid_hex}")
 
         print("[SUCCESS] M3UA SIGTRAN test completed successfully.")
         return True
@@ -156,6 +166,7 @@ def main():
     parser.add_argument("--scp-port", type=int, default=5090, help="SIP SCP Port")
     parser.add_argument("--m3ua-host", default="127.0.0.1", help="M3UA Host")
     parser.add_argument("--m3ua-port", type=int, default=2905, help="M3UA Port")
+    parser.add_argument("--m3ua-transport", choices=["sctp", "tcp"], default="sctp", help="M3UA transport (default: sctp)")
 
     args = parser.parse_args()
 
@@ -163,7 +174,7 @@ def main():
     if args.mode in ("sip", "both"):
         success = test_tcap_sip(args.scp_host, args.scp_port) and success
     if args.mode in ("m3ua", "both"):
-        success = test_m3ua(args.m3ua_host, args.m3ua_port) and success
+        success = test_m3ua(args.m3ua_host, args.m3ua_port, transport=args.m3ua_transport) and success
 
     sys.exit(0 if success else 1)
 

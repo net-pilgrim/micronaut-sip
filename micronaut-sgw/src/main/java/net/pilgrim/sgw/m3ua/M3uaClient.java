@@ -144,10 +144,22 @@ public class M3uaClient implements Closeable {
             sctpChannel = SctpChannel.open();
             sctpChannel.connect(new InetSocketAddress(host, port));
             LOG.info("Connected M3UA over native SCTP to {}:{}", host, port);
-        } catch (Throwable t) {
-            LOG.warn("Native SCTP not available ({}), falling back to TCP transport", t.getMessage());
-            sctpChannel = null;
+        } catch (UnsupportedOperationException | UnsatisfiedLinkError e) {
+            closeSctpQuietly();
+            LOG.warn("Native SCTP not available ({}), falling back to TCP transport", e.getMessage());
             connectTcp();
+        } catch (Exception e) {
+            closeSctpQuietly();
+            throw e;
+        }
+    }
+
+    private void closeSctpQuietly() {
+        if (sctpChannel != null) {
+            try {
+                sctpChannel.close();
+            } catch (Exception ignored) {}
+            sctpChannel = null;
         }
     }
 
@@ -190,10 +202,15 @@ public class M3uaClient implements Closeable {
 
                     handleIncoming(M3uaCodec.decode(fullMsg));
                 } else if (sctpChannel != null) {
-                    ByteBuffer buf = ByteBuffer.allocate(65535);
+                    ByteBuffer buf = ByteBuffer.allocate(maxMessageSize);
                     MessageInfo msgInfo = sctpChannel.receive(buf, null, null);
-                    if (msgInfo == null) break;
+                    if (msgInfo == null || msgInfo.bytes() < 0) break;
                     buf.flip();
+                    if (buf.remaining() == 0) continue;
+                    if (buf.remaining() < M3uaCodec.HEADER_LENGTH) {
+                        LOG.warn("Ignoring short SCTP message ({} bytes)", buf.remaining());
+                        continue;
+                    }
                     byte[] data = new byte[buf.remaining()];
                     buf.get(data);
                     handleIncoming(M3uaCodec.decode(data));
@@ -331,6 +348,10 @@ public class M3uaClient implements Closeable {
 
     public State getState() {
         return state;
+    }
+
+    public Transport getActiveTransport() {
+        return sctpChannel != null ? Transport.SCTP : Transport.TCP;
     }
 
     public int getMaxMessageSize() {

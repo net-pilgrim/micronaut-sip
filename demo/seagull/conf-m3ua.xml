@@ -1,17 +1,31 @@
-<?xml version="1.0" encoding="ISO-8859-1" ?>
-<configuration name="Seagull SCP Server (M3UA / SIGTRAN)">
-  <!-- Transport plugin: libtrans_sctp.so for native SCTP or libtrans_ip.so for TCP/IP -->
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<configuration name="Seagull SCP Server (M3UA over SCTP)">
+
+  <!-- Native Linux SCTP transport built into net-pilgrim/seagull libtrans_ip.so -->
   <define entity="transport"
-          name="trans-sctp-1"
-          file="libtrans_sctp.so">
+    name="trans-sctp-1"
+    file="libtrans_ip.so"
+    create_function="create_cipio_instance"
+    delete_function="delete_cipio_instance"
+    init-args="type=sctp">
   </define>
 
   <define entity="channel"
-          name="channel-1"
-          transport="trans-sctp-1">
-    <param name="type" value="server"/>
-    <param name="ip" value="0.0.0.0"/>
-    <param name="port" value="2905"/>
-    <param name="transport-protocol" value="sctp"/>
+    name="channel-1"
+    protocol="m3ua-v1"
+    transport="trans-sctp-1"
+    open-args="mode=server;source=0.0.0.0:2905">
   </define>
+
+  <define entity="traffic-param" name="display-period" value="1"></define>
+  <define entity="traffic-param" name="log-stat-period" value="5"></define>
+  <define entity="traffic-param" name="log-stat-file" value="/tmp/seagull-m3ua-stat.csv"></define>
+  <define entity="traffic-param" name="call-timeout-ms" value="10000"></define>
+  <define entity="traffic-param" name="display-scenario-stat" value="true"></define>
+  <define entity="traffic-param" name="display-protocol-stat" value="true"></define>
+  <define entity="traffic-param" name="max-send" value="2000"></define>
+  <define entity="traffic-param" name="max-receive" value="2000"></define>
+  <define entity="traffic-param" name="max-simultaneous-calls" value="2000"></define>
+  <define entity="traffic-param" name="select-timeout-ms" value="50"></define>
+
 </configuration>

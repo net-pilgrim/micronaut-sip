@@ -1,5 +1,8 @@
 package net.pilgrim.sgw.m3ua;
 
+import com.sun.nio.sctp.MessageInfo;
+import com.sun.nio.sctp.SctpChannel;
+import com.sun.nio.sctp.SctpServerChannel;
 import net.pilgrim.sgw.asn1.tcap.TcapBerCodec;
 import net.pilgrim.sgw.m3ua.sccp.SccpCodec;
 import net.pilgrim.sgw.m3ua.sccp.SccpMessage;
@@ -7,13 +10,16 @@ import net.pilgrim.sgw.model.TcapComponent;
 import net.pilgrim.sgw.model.TcapMessage;
 import net.pilgrim.sgw.model.TcapMessageType;
 import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
 import java.io.InputStream;
 import java.io.OutputStream;
+import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.*;
@@ -215,6 +221,70 @@ class M3uaClientTest {
                 ExecutionException closeEx = assertThrows(ExecutionException.class, () -> f2.get(1, TimeUnit.SECONDS));
                 assertInstanceOf(java.io.IOException.class, closeEx.getCause());
                 assertEquals(0, client.getPendingTransactionCount());
+            }
+        }
+    }
+
+    @Test
+    void testNativeSctpHandshakeAndInitialDpDialogue() throws Exception {
+        SctpServerChannel sctpServer;
+        try {
+            sctpServer = SctpServerChannel.open();
+        } catch (UnsupportedOperationException | UnsatisfiedLinkError e) {
+            Assumptions.assumeTrue(false, "Native SCTP unavailable in this runtime: " + e.getMessage());
+            return;
+        }
+
+        try (SctpServerChannel srv = sctpServer) {
+            srv.bind(new InetSocketAddress("127.0.0.1", 0));
+            int sctpPort = ((InetSocketAddress) srv.getAllLocalAddresses().iterator().next()).getPort();
+
+            Thread t = new Thread(() -> {
+                try (SctpChannel ch = srv.accept()) {
+                    ByteBuffer buf = ByteBuffer.allocate(65536);
+                    while (true) {
+                        buf.clear();
+                        MessageInfo info = ch.receive(buf, null, null);
+                        if (info == null || info.bytes() < 0) break;
+                        buf.flip();
+                        if (buf.remaining() < M3uaCodec.HEADER_LENGTH) continue;
+                        byte[] data = new byte[buf.remaining()];
+                        buf.get(data);
+                        M3uaMessage m = M3uaCodec.decode(data);
+                        MessageInfo outInfo = MessageInfo.createOutgoing(null, 0);
+                        outInfo.payloadProtocolID(3);
+                        if (m.getMessageClass() == M3uaMessage.CLASS_ASPSM && m.getMessageType() == M3uaMessage.TYPE_ASPUP) {
+                            ch.send(ByteBuffer.wrap(M3uaCodec.encode(M3uaMessage.aspUpAck())), outInfo);
+                        } else if (m.getMessageClass() == M3uaMessage.CLASS_ASPTM && m.getMessageType() == M3uaMessage.TYPE_ASPAC) {
+                            ch.send(ByteBuffer.wrap(M3uaCodec.encode(M3uaMessage.aspActiveAck())), outInfo);
+                        } else if (m.getMessageClass() == M3uaMessage.CLASS_TRANSFER && m.getMessageType() == M3uaMessage.TYPE_DATA) {
+                            byte[] protoData = m.findParameter(M3uaParameter.TAG_PROTOCOL_DATA).orElseThrow().getValue();
+                            byte[] sccpBytes = new byte[protoData.length - 12];
+                            System.arraycopy(protoData, 12, sccpBytes, 0, sccpBytes.length);
+                            TcapMessage begin = TcapBerCodec.decode(SccpCodec.decode(sccpBytes).getUserData());
+                            TcapComponent connectComp = TcapComponent.invoke(1, "connect", Map.of(
+                                    "destinationRoutingAddress", "33140001234"
+                            ));
+                            TcapMessage resp = TcapMessage.continueDialogue("a0000001", begin.getOtid(), List.of(connectComp));
+                            SccpMessage sccpResp = SccpMessage.udt(146, 147, TcapBerCodec.encode(resp));
+                            M3uaMessage dataResp = M3uaMessage.data(2, 1, 3, 2, 0, 0, SccpCodec.encode(sccpResp));
+                            ch.send(ByteBuffer.wrap(M3uaCodec.encode(dataResp)), outInfo);
+                        }
+                    }
+                } catch (Exception ignored) {}
+            });
+            t.setDaemon(true);
+            t.start();
+
+            try (M3uaClient client = new M3uaClient("127.0.0.1", sctpPort, M3uaClient.Transport.SCTP, 1, 2, 147, 146)) {
+                client.start().get(3, TimeUnit.SECONDS);
+                assertEquals(M3uaClient.State.ACTIVE, client.getState());
+                assertEquals(M3uaClient.Transport.SCTP, client.getActiveTransport());
+
+                TcapMessage resp = client.sendInitialDp(1, "33612345678", "33698765432").get(3, TimeUnit.SECONDS);
+                assertEquals(TcapMessageType.TC_CONTINUE, resp.getType());
+                assertEquals("connect", resp.getComponents().get(0).getOperation());
+                assertEquals("33140001234", resp.getComponents().get(0).getParameters().get("destinationRoutingAddress"));
             }
         }
     }

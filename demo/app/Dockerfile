@@ -6,7 +6,9 @@ RUN ./gradlew :sip-app:shadowJar --no-daemon
 
 FROM eclipse-temurin:25-jre
 
-RUN groupadd -g 10001 app && useradd -u 10001 -g 10001 -m -d /home/app app \
+RUN apt-get update && apt-get install -y --no-install-recommends libsctp1 \
+    && rm -rf /var/lib/apt/lists/* \
+    && groupadd -g 10001 app && useradd -u 10001 -g 10001 -m -d /home/app app \
     && mkdir -p /home/app/build/storage/mailbox /tmp/mailbox \
     && chown -R 10001:10001 /home/app /tmp/mailbox
 

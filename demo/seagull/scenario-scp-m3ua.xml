@@ -1,44 +1,76 @@
-<?xml version="1.0" encoding="ISO-8859-1" ?>
-<scenario>
-  <!-- 1. Receive ASPUP from Gateway -->
-  <receive channel="channel-1">
-    <message name="ASPUP">
-      <!-- M3UA Class 3, Type 1 -->
-    </message>
-  </receive>
+<?xml version="1.0" encoding="ISO-8859-1"?>
+<scenario name="Seagull SCP M3UA/SCTP Connect Scenario">
 
-  <!-- 2. Send ASPUP_ACK -->
-  <send channel="channel-1">
-    <message name="ASPUP_ACK">
-      <!-- M3UA Class 3, Type 4 -->
-    </message>
-  </send>
+  <!-- M3UA Association Handshake (RFC 4666) -->
+  <init>
+    <receive channel="channel-1">
+      <command name="ASPUP"></command>
+    </receive>
 
-  <!-- 3. Receive ASPAC (Active) -->
-  <receive channel="channel-1">
-    <message name="ASPAC">
-      <!-- M3UA Class 4, Type 1 -->
-    </message>
-  </receive>
+    <send channel="channel-1">
+      <command name="ASPUP_ACK"></command>
+    </send>
 
-  <!-- 4. Send ASPAC_ACK -->
-  <send channel="channel-1">
-    <message name="ASPAC_ACK">
-      <!-- M3UA Class 4, Type 3 -->
-    </message>
-  </send>
+    <receive channel="channel-1">
+      <command name="ASPAC"></command>
+    </receive>
 
-  <!-- 5. Receive DATA carrying InitialDP -->
-  <receive channel="channel-1">
-    <message name="DATA">
-      <!-- M3UA Class 1, Type 1 with SCCP UDT and TCAP BEGIN -->
-    </message>
-  </receive>
+    <send channel="channel-1">
+      <command name="ASPAC_ACK"></command>
+    </send>
+  </init>
 
-  <!-- 6. Send DATA carrying Connect -->
-  <send channel="channel-1">
-    <message name="DATA">
-      <!-- M3UA Class 1, Type 1 with SCCP UDT and TCAP CONTINUE (Connect) -->
-    </message>
-  </send>
+  <!-- Per-Call CAMEL InitialDP -> Connect Dialogue -->
+  <traffic>
+    <receive channel="channel-1">
+      <command name="DATA"></command>
+      <action>
+        <!-- Capture 4-byte TCAP OTID from incoming TC_BEGIN -->
+        <store name="TCAP-TXID" entity="body" begin="32" end="36"></store>
+      </action>
+    </receive>
+
+    <send channel="channel-1">
+      <action>
+        <!-- Echo captured OTID into outgoing TC_CONTINUE DTID (offset 38..42) -->
+        <restore name="TCAP-TXID" entity="body" begin="38" end="42"></restore>
+      </action>
+      <command name="DATA">
+        <!-- M3UA Protocol-Data (OPC=2, DPC=1, SI=3, NI=2) -> SCCP UDT (146->147) -> TCAP TC_CONTINUE -> CAMEL Connect (33140001234) -->
+        <parameter name="body" value="0x0210004200000002000000010302000009000305070242930242922665244804a00000014904000000016c16a114020101020114300ca00a040884103341001032040000"></parameter>
+      </command>
+    </send>
+  </traffic>
+
+  <!-- M3UA Heartbeat and reconnect handshake handling -->
+  <default>
+    <receive channel="channel-1">
+      <command name="BEAT"></command>
+    </receive>
+
+    <send channel="channel-1">
+      <command name="BEAT_ACK"></command>
+    </send>
+  </default>
+
+  <default>
+    <receive channel="channel-1">
+      <command name="ASPUP"></command>
+    </receive>
+
+    <send channel="channel-1">
+      <command name="ASPUP_ACK"></command>
+    </send>
+  </default>
+
+  <default>
+    <receive channel="channel-1">
+      <command name="ASPAC"></command>
+    </receive>
+
+    <send channel="channel-1">
+      <command name="ASPAC_ACK"></command>
+    </send>
+  </default>
+
 </scenario>

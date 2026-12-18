@@ -1,26 +1,77 @@
 <?xml version="1.0" encoding="ISO-8859-1"?>
-<dictionary protocol="M3UA">
-  <header name="M3UA" length="8" type="message-type">
-    <field name="version" type="number" size="1"> </field>
-    <field name="reserved" type="number" size="1"> </field>
-    <field name="message-class" type="number" size="1"> </field>
-    <field name="message-type" type="number" size="1"> </field>
-    <field name="message-length" type="number" size="4"> </field>
+<!-- RFC 4666 M3UA (SS7 MTP3-User Adaptation Layer) dictionary for Seagull -->
+<protocol name="m3ua-v1" type="binary-body-not-interpreted">
+
+  <types>
+    <typedef name="String" type="string" unit="octet"></typedef>
+  </types>
+
+  <!-- 8-byte M3UA Common Header: Version(1) | Reserved(1) | Class+Type(2) | Message Length(4) -->
+  <header name="command" length="msg-length" type="msg-type">
+    <fielddef name="version" size="1" unit="octet"></fielddef>
+    <fielddef name="reserved" size="1" unit="octet"></fielddef>
+    <fielddef name="msg-type" size="2" unit="octet"></fielddef>
+    <fielddef name="msg-length" size="4" unit="octet"></fielddef>
   </header>
 
-  <body name="body">
-    <field name="parameter-tag" type="number" size="2"> </field>
-    <field name="parameter-length" type="number" size="2"> </field>
-    <field name="parameter-value" type="string"> </field>
+  <body>
+    <header name="parameter"></header>
   </body>
 
-  <dictionary-parameter>
-    <parameter name="Network-Appearance" value="512"/>
-    <parameter name="Protocol-Data" value="528"/>
-    <parameter name="Routing-Context" value="6"/>
-    <parameter name="Traffic-Mode-Type" value="17"/>
-    <parameter name="Error-Code" value="12"/>
-    <parameter name="Status" value="13"/>
-    <parameter name="ASP-Identifier" value="530"/>
-  </dictionary-parameter>
-</dictionary>
+  <dictionary>
+    <!-- 4-byte TCAP OTID inside M3UA Protocol-Data (0x0210) -> SCCP UDT -> TCAP TC_BEGIN -->
+    <parameter>
+      <define name="Tcap-TxId" type="String" size="4" unit="octet" position="32"></define>
+    </parameter>
+
+    <command session-id="Tcap-TxId" out-of-session-id="version">
+      <!-- ASPSM (Class 3) -->
+      <define name="ASPUP">
+        <setfield name="version" value="1"></setfield>
+        <setfield name="reserved" value="0"></setfield>
+        <setfield name="msg-type" value="0x0301"></setfield>
+        <not-present name="Tcap-TxId"></not-present>
+      </define>
+      <define name="ASPUP_ACK">
+        <setfield name="version" value="1"></setfield>
+        <setfield name="reserved" value="0"></setfield>
+        <setfield name="msg-type" value="0x0304"></setfield>
+        <not-present name="Tcap-TxId"></not-present>
+      </define>
+      <define name="BEAT">
+        <setfield name="version" value="1"></setfield>
+        <setfield name="reserved" value="0"></setfield>
+        <setfield name="msg-type" value="0x0303"></setfield>
+        <not-present name="Tcap-TxId"></not-present>
+      </define>
+      <define name="BEAT_ACK">
+        <setfield name="version" value="1"></setfield>
+        <setfield name="reserved" value="0"></setfield>
+        <setfield name="msg-type" value="0x0306"></setfield>
+        <not-present name="Tcap-TxId"></not-present>
+      </define>
+
+      <!-- ASPTM (Class 4) -->
+      <define name="ASPAC">
+        <setfield name="version" value="1"></setfield>
+        <setfield name="reserved" value="0"></setfield>
+        <setfield name="msg-type" value="0x0401"></setfield>
+        <not-present name="Tcap-TxId"></not-present>
+      </define>
+      <define name="ASPAC_ACK">
+        <setfield name="version" value="1"></setfield>
+        <setfield name="reserved" value="0"></setfield>
+        <setfield name="msg-type" value="0x0403"></setfield>
+        <not-present name="Tcap-TxId"></not-present>
+      </define>
+
+      <!-- Transfer (Class 1) -->
+      <define name="DATA">
+        <setfield name="version" value="1"></setfield>
+        <setfield name="reserved" value="0"></setfield>
+        <setfield name="msg-type" value="0x0101"></setfield>
+      </define>
+    </command>
+  </dictionary>
+
+</protocol>

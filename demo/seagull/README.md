@@ -19,17 +19,27 @@ docker run --rm -it \
   -v $(pwd)/demo/seagull:/opt/seagull/scenario:ro \
   -w /opt/seagull/scenario \
   ghcr.io/net-pilgrim/seagull:sha-32b08b9 \
-  seagull -conf conf-sip.xml -scen scenario-scp-sip.xml -llevel ET
+  -conf conf-sip.xml -scen scenario-scp-sip.xml -llevel ET
 ```
 
-### B. M3UA (SIGTRAN) Mode
+### B. M3UA over Native SCTP (SIGTRAN) Mode
 ```bash
+# Connect scenario (CAMEL InitialDP -> Connect +33140001234)
 docker run --rm -it \
   --net=host \
   -v $(pwd)/demo/seagull:/opt/seagull/scenario:ro \
   -w /opt/seagull/scenario \
   ghcr.io/net-pilgrim/seagull:sha-32b08b9 \
-  seagull -conf conf-m3ua.xml -dico dictionary-m3ua.xml -scen scenario-scp-m3ua.xml -llevel ET
+  -conf conf-m3ua.xml -dico dictionary-m3ua.xml -scen scenario-scp-m3ua.xml -llevel ET
+
+# Or PlayAnnouncement scenario (CAMEL InitialDP -> PlayAnnouncement messageId=101)
+# replace scenario-scp-m3ua.xml with scenario-scp-pa-m3ua.xml
+```
+
+Or with Docker Compose (starts `sip-app` wired to Seagull over native SCTP):
+```bash
+SGW_SCP_ENABLED=true SGW_SCP_PROTOCOL=M3UA SGW_SCP_M3UA_TRANSPORT=SCTP \
+  docker compose -f demo/docker-compose.yml --profile m3ua up --build
 ```
 
 ---
@@ -42,6 +52,6 @@ Use the test script `demo/test-scp.py`:
 # Test TCAP over SIP to Seagull SCP
 python3 demo/test-scp.py --mode sip --scp-port 5090
 
-# Test M3UA SIGTRAN to Seagull SCP
-python3 demo/test-scp.py --mode m3ua --m3ua-port 2905
+# Test M3UA over native SCTP directly against Seagull SCP
+python3 demo/test-scp.py --mode m3ua --m3ua-port 2905 --m3ua-transport sctp
 ```
