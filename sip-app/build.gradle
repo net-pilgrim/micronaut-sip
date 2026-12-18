@@ -26,6 +26,8 @@ dependencies {
     implementation("io.micronaut.serde:micronaut-serde-jackson")
     implementation("io.micronaut:micronaut-websocket")
     implementation("io.micronaut:micronaut-management")
+    implementation("io.micronaut.micrometer:micronaut-micrometer-core")
+    implementation("io.micronaut.micrometer:micronaut-micrometer-registry-prometheus")
 
     runtimeOnly("io.micronaut.objectstorage:micronaut-object-storage-local")
     runtimeOnly("ch.qos.logback:logback-classic")

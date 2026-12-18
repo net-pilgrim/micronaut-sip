@@ -4,7 +4,7 @@ Test client for validating Signalling Gateway & Seagull SCP integration across
 TCAP over SIP and M3UA (SS7 SIGTRAN).
 
 Usage:
-  python3 demo/test-scp.py --mode sip --scp-host 127.0.0.1 --scp-port 5080
+  python3 demo/test-scp.py --mode sip --scp-host 127.0.0.1 --scp-port 5090
   python3 demo/test-scp.py --mode m3ua --m3ua-host 127.0.0.1 --m3ua-port 2905
 """
 
@@ -153,7 +153,7 @@ def main():
     parser = argparse.ArgumentParser(description="Test TCAP-over-SIP and M3UA integration with Seagull SCP")
     parser.add_argument("--mode", choices=["sip", "m3ua", "both"], default="both", help="Protocol mode to test")
     parser.add_argument("--scp-host", default="127.0.0.1", help="SIP SCP Host")
-    parser.add_argument("--scp-port", type=int, default=5080, help="SIP SCP Port")
+    parser.add_argument("--scp-port", type=int, default=5090, help="SIP SCP Port")
     parser.add_argument("--m3ua-host", default="127.0.0.1", help="M3UA Host")
     parser.add_argument("--m3ua-port", type=int, default=2905, help="M3UA Port")
 

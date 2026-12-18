@@ -24,10 +24,6 @@ spec:
       port: 5060
       targetPort: 5060
       protocol: TCP
-    - name: http-mgmt
-      port: 8080
-      targetPort: 8080
-      protocol: TCP
     - name: rtp-10000
       port: 10000
       targetPort: 10000
@@ -52,3 +48,22 @@ spec:
       port: 10010
       targetPort: 10010
       protocol: UDP
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sip-app-mgmt
+  namespace: sip-system
+  labels:
+    app.kubernetes.io/name: sip-app
+    app.kubernetes.io/component: management
+    app.kubernetes.io/part-of: micronaut-sip
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: sip-app
+  ports:
+    - name: http-mgmt
+      port: 8080
+      targetPort: 8080
+      protocol: TCP

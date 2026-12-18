@@ -17,9 +17,17 @@ class SipAppTest {
     @Inject
     net.pilgrim.sip.router.SipDispatcher dispatcher;
 
+    @Inject
+    io.micrometer.core.instrument.MeterRegistry meterRegistry;
+
+    @Inject
+    net.pilgrim.sip.metrics.MicrometerSipMetrics sipMetrics;
+
     @Test
     void testItWorks() {
         Assertions.assertTrue(application.isRunning());
+        Assertions.assertNotNull(sipMetrics.getRegistry());
+        Assertions.assertNotNull(meterRegistry.find("sip.sessions.active").gauge());
     }
 
     @Test

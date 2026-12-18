@@ -10,7 +10,7 @@
           transport="trans-ip-1">
     <param name="type" value="server"/>
     <param name="ip" value="0.0.0.0"/>
-    <param name="port" value="5080"/>
+    <param name="port" value="5090"/>
     <param name="transport-protocol" value="udp"/>
   </define>
 </configuration>

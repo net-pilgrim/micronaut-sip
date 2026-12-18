@@ -4,6 +4,7 @@ import io.micronaut.context.annotation.Requires;
 import io.micronaut.health.HealthStatus;
 import io.micronaut.management.health.indicator.HealthIndicator;
 import io.micronaut.management.health.indicator.HealthResult;
+import io.micronaut.management.health.indicator.annotation.Readiness;
 import jakarta.inject.Singleton;
 import net.pilgrim.sip.session.SipSessionManager;
 import net.pilgrim.sip.transport.SipNettyServer;
@@ -18,6 +19,7 @@ import java.util.Map;
  * active transport ports (UDP/TCP), and live dialog/session count.
  */
 @Singleton
+@Readiness
 @Requires(classes = HealthIndicator.class)
 public class SipServerHealthIndicator implements HealthIndicator {
 

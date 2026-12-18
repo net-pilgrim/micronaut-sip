@@ -42,6 +42,10 @@ public class MicrometerSipMetrics implements SipMetrics, MeterBinder {
     }
 
     @Inject
+    public MicrometerSipMetrics(@Nullable SipSessionManager sessionManager) {
+        this(null, sessionManager);
+    }
+
     public MicrometerSipMetrics(@Nullable MeterRegistry registry, @Nullable SipSessionManager sessionManager) {
         this.registry = registry;
         this.sessionManager = sessionManager;

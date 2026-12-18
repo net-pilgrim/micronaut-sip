@@ -29,14 +29,15 @@ data:
     sip.server.server-name=Micronaut-SIP/1.0
     sip.server.request-timeout-ms=5000
     sip.server.auto-cancel-enabled=true
-    sip.server.trying-delay-ms=200
+    sip.server.auto-100-trying-delay-ms=200
     
     # Token-Bucket Rate Limiting (RFC 3261 §21.5.4)
     sip.server.rate-limit.enabled=true
     sip.server.rate-limit.requests-per-second=100
     sip.server.rate-limit.burst-capacity=200
     sip.server.rate-limit.retry-after-seconds=5
-    sip.server.rate-limit.whitelist=127.0.0.1,::1,10.0.0.0/8
+    # Do not whitelist broad RFC1918 CIDRs (e.g. 10.0.0.0/8) behind cloud SNAT load balancers
+    sip.server.rate-limit.whitelist=127.0.0.1,::1
     sip.server.rate-limit.max-tracked-ips=10000
     
     # Access logging and MDC context tracing
@@ -53,8 +54,11 @@ data:
     sip.server.max-sessions=10000
     
     # RTP Media Manager port range
-    rtp.media.min-port=10000
-    rtp.media.max-port=20000
+    sip.rtp.port-range-start=10000
+    sip.rtp.port-range-end=20000
+
+    # Writable storage path for non-root container (UID 10001)
+    micronaut.object-storage.local.default.path=/tmp/mailbox
     
     # Micronaut Management & Metrics
     endpoints.health.enabled=true

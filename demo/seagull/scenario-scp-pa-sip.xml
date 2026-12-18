@@ -8,7 +8,7 @@
   <receive channel="channel-1">
     <message>
       <![CDATA[
-INVITE sip:scp@127.0.0.1:5080 SIP/2.0
+INVITE sip:scp@127.0.0.1:5090 SIP/2.0
 From: [field_from]
 To: [field_to]
 Call-ID: [field_call_id]
@@ -34,10 +34,10 @@ Content-Length: [len]
 SIP/2.0 200 OK
 Via: $(via-header)
 From: $(from-header)
-To: <sip:scp@127.0.0.1:5080>;tag=seagull-scp-pa-01
+To: <sip:scp@127.0.0.1:5090>;tag=seagull-scp-pa-01
 Call-ID: $(call-id)
 CSeq: $(cseq-header)
-Contact: <sip:scp@127.0.0.1:5080>
+Contact: <sip:scp@127.0.0.1:5090>
 Content-Type: application/json
 Content-Length: [len]
 
@@ -69,7 +69,7 @@ Content-Length: [len]
   <receive channel="channel-1">
     <message>
       <![CDATA[
-ACK sip:scp@127.0.0.1:5080 SIP/2.0
+ACK sip:scp@127.0.0.1:5090 SIP/2.0
 Call-ID: $(call-id)
 ]]>
     </message>
@@ -79,7 +79,7 @@ Call-ID: $(call-id)
   <receive channel="channel-1">
     <message>
       <![CDATA[
-BYE sip:scp@127.0.0.1:5080 SIP/2.0
+BYE sip:scp@127.0.0.1:5090 SIP/2.0
 Call-ID: $(call-id)
 ]]>
     </message>
@@ -92,7 +92,7 @@ Call-ID: $(call-id)
 SIP/2.0 200 OK
 Via: $(via-header)
 From: $(from-header)
-To: <sip:scp@127.0.0.1:5080>;tag=seagull-scp-pa-01
+To: <sip:scp@127.0.0.1:5090>;tag=seagull-scp-pa-01
 Call-ID: $(call-id)
 Content-Length: 0
 ]]>

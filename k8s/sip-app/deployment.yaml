@@ -9,6 +9,12 @@ metadata:
     app.kubernetes.io/part-of: micronaut-sip
 spec:
   replicas: 2
+  # hostNetwork binds node ports 5060/8080/RTP directly; Recreate or maxSurge: 0 avoids port deadlock
+  strategy:
+    type: RollingUpdate
+    rollingUpdate:
+      maxUnavailable: 1
+      maxSurge: 0
   selector:
     matchLabels:
       app.kubernetes.io/name: sip-app
@@ -25,6 +31,13 @@ spec:
     spec:
       hostNetwork: true
       dnsPolicy: ClusterFirstWithHostNet
+      affinity:
+        podAntiAffinity:
+          requiredDuringSchedulingIgnoredDuringExecution:
+            - labelSelector:
+                matchLabels:
+                  app.kubernetes.io/name: sip-app
+              topologyKey: kubernetes.io/hostname
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001

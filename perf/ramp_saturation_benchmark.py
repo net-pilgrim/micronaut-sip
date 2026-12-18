@@ -95,6 +95,10 @@ def main():
     parser.add_argument("--ulimit", type=int, default=65535, help="File descriptor limit")
     parser.add_argument("--target", type=str, default="native", choices=["native", "jvm"], help="NetAnn binary target")
     parser.add_argument("--output-csv", type=str, default="perf/ramp_metrics.csv", help="Output telemetry CSV")
+    parser.add_argument("--sipp-bin", type=str, default=os.environ.get("SIPP_BIN", "sipp"), help="Path to sipp binary")
+    parser.add_argument("--sip-host", type=str, default=os.environ.get("SIP_HOST", "127.0.0.1"), help="Target SIP host")
+    parser.add_argument("--sip-port", type=int, default=int(os.environ.get("SIP_PORT", "5080")), help="Target SIP port")
+    parser.add_argument("--mgmt-port", type=int, default=int(os.environ.get("MGMT_PORT", "8080")), help="Management HTTP port")
     args = parser.parse_args()
 
     print(f"=== Starting Saturation Benchmark ===")
@@ -120,14 +124,18 @@ def main():
 
     # Launch NetAnn server
     env = os.environ.copy()
-    env["LOG_LEVEL"] = "WARN"
+    env.setdefault("LOG_LEVEL", "WARN")
+    env.setdefault("SIP_SERVER_UDP_PORT", str(args.sip_port))
+    env.setdefault("SIP_SERVER_TCP_PORT", str(args.sip_port))
+    env.setdefault("SIP_RTP_PORT_RANGE_START", "10000")
+    env.setdefault("SIP_RTP_PORT_RANGE_END", "20000")
     if args.target == "native":
         bin_path = "sip-app/build/native/nativeCompile/sip-app"
         server_cmd = [bin_path]
     else:
-        env["JAVA_HOME"] = "/home/dsv/.sdkman/candidates/java/25.0.2-zulu"
-        env["PATH"] = f"{env['JAVA_HOME']}/bin:{env.get('PATH', '')}"
-        env["JAVA_OPTS"] = "-Xms1g -Xmx4g"
+        if "JAVA_HOME" in env:
+            env["PATH"] = f"{env['JAVA_HOME']}/bin:{env.get('PATH', '')}"
+        env.setdefault("JAVA_OPTS", "-Xms1g -Xmx4g")
         server_cmd = ["sip-app/build/install/sip-app/bin/sip-app"]
 
     print(f"Starting NetAnn server: {' '.join(server_cmd)}")
@@ -141,7 +149,7 @@ def main():
     healthy = False
     for _ in range(30):
         try:
-            with urllib.request.urlopen("http://127.0.0.1:8080/health", timeout=1) as resp:
+            with urllib.request.urlopen(f"http://{args.sip_host}:{args.mgmt_port}/health", timeout=1) as resp:
                 if b'"UP"' in resp.read():
                     healthy = True
                     break
@@ -158,7 +166,7 @@ def main():
 
     # Prepare SIPp command
     sipp_cmd = [
-        "/home/dsv/.local/bin/sipp", "127.0.0.1:5060",
+        args.sipp_bin, f"{args.sip_host}:{args.sip_port}",
         "-sf", args.scenario,
         "-r", str(args.start_rate),
         "-rate_increase", str(args.rate_increase),

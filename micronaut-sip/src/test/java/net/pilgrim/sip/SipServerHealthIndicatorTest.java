@@ -74,5 +74,7 @@ public class SipServerHealthIndicatorTest {
         assertEquals(1, details.get("activeSessions"));
         assertTrue((int) details.get("udpPort") > 0);
         assertTrue((int) details.get("tcpPort") > 0);
+        assertTrue(SipServerHealthIndicator.class.isAnnotationPresent(
+                io.micronaut.management.health.indicator.annotation.Readiness.class));
     }
 }
