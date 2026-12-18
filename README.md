@@ -14,13 +14,13 @@ The Micronaut SIP application combines a reactive Netty transport with a GraalVM
 
 | Benchmark | JVM (Zulu JDK 25) | GraalVM Native Image | Native advantage |
 | :--- | ---: | ---: | :--- |
-| Startup time | 670 ms | 16–22 ms | ~30–40× faster |
-| Initial idle memory (RSS) | ~146 MB | ~44 MB | ~70% lower |
+| Startup time | 453 ms | 13 ms | ~35× faster |
+| Initial idle memory (RSS) | ~190 MB | ~47 MB | ~75% lower |
 | Average memory under 5-minute load | 269 MB | 92 MB | ~66% lower |
 | Average CPU under 5-minute load | 13.0% | 10.5% | ~20% lower |
 | Sustained call throughput | 49.95 calls/s | 49.92 calls/s | 15,000 calls; 100% success |
 
-Measured mean call latency was approximately 52 ms for both builds; about 50 ms is the sample application's simulated pickup delay, leaving less than 2 ms of SIP stack processing overhead. See [Performance & Benchmarking](docs/PERFORMANCE.md) for full results, test details, and commands.
+Measured mean call latency was approximately 52 ms for both builds when run with `X-Pickup-Delay: 50` (note: `CallController`'s default pickup delay is `300 ms`), leaving less than 2 ms of SIP stack processing overhead. See [Performance & Benchmarking](docs/PERFORMANCE.md) for full results, test details, and commands.
 
 ---
 
@@ -171,7 +171,7 @@ Measured mean call latency was approximately 52 ms for both builds; about 50 ms 
       - [`SlowCallController`](sip-app/src/main/java/net/pilgrim/controller/SlowCallController.java): High-latency callee scenarios verifying non-blocking auto 100 Trying emission.
       - [`RegistrationController`](sip-app/src/main/java/net/pilgrim/controller/RegistrationController.java): RFC 3261 Section 10 SIP endpoint registrations.
       - [`DtmfController`](sip-app/src/main/java/net/pilgrim/controller/DtmfController.java): RFC 3428 instant MESSAGE and RFC 2976 / RFC 6086 INFO DTMF relay signaling.
-      - [`SignallingGatewayController`](sip-app/src/main/java/net/pilgrim/sgw/controller/SignallingGatewayController.java): Telecom Signalling Gateway (SGW) supporting both TCAP over SIP (`sip:sgw@...`, `sip:tcap@...`) and RFC 4666 M3UA (SS7 SIGTRAN). Supports external SCP interworking with the Seagull simulator (`ghcr.io/net-pilgrim/seagull:sha-32b08b9`), voice call interworking driven by SCP `PlayAnnouncement` instructions (`sip:scp-call@...`), and ITU-T Q.773 / Q.713 ASN.1 BER encoding for CAMEL/INAP operations (`InitialDP`, `Connect`, `ApplyCharging`, `PlayAnnouncement`, `PromptAndCollectUserInformation`, `ReleaseCall`).
+      - [`SignallingGatewayController`](sip-app/src/main/java/net/pilgrim/sgw/controller/SignallingGatewayController.java) *(prototype/experimental)*: Telecom Signalling Gateway (SGW) supporting both TCAP over SIP (`sip:sgw@...`, `sip:tcap@...`) and RFC 4666 M3UA (SS7 SIGTRAN). Supports external SCP interworking with the Seagull simulator (`ghcr.io/net-pilgrim/seagull:sha-32b08b9`), voice call interworking driven by SCP `PlayAnnouncement` instructions (`sip:scp-call@...`), and ITU-T Q.773 / Q.713 ASN.1 BER encoding for CAMEL/INAP operations (`InitialDP`, `Connect`, `ApplyCharging`, `PlayAnnouncement`, `PromptAndCollectUserInformation`, `ReleaseCall`).
       - [`BaseSipController`](sip-app/src/main/java/net/pilgrim/controller/BaseSipController.java): Shared base class managing transport, advertised IP, and Contact URI construction.
 
 19. **Event-Driven Non-Blocking Architecture, Java Virtual Threads & Zero-Copy Pipeline**:
@@ -184,12 +184,12 @@ Measured mean call latency was approximately 52 ms for both builds; about 50 ms 
       - Per-session reusable 320-byte audio frame buffers in [`RtpAudioPlayer`](micronaut-rtp/src/main/java/net/pilgrim/sip/rtp/media/RtpAudioPlayer.java) and [`AnnouncementPlayer`](sip-app/src/main/java/net/pilgrim/netann/service/AnnouncementPlayer.java) avoiding 50 allocations/sec per stream.
       - NIO gathering writes (`FileChannel.write(new ByteBuffer[]{header, pcm})`) in [`AudioRecording.saveWav()`](micronaut-rtp/src/main/java/net/pilgrim/sip/rtp/media/AudioRecording.java) for zero-copy disk writes.
 
-20. **VoiceXML-Driven Voicemail & Answering Machine Service (RFC 5552)**:
-    - Production-ready Voicemail and Answering Machine service ([`MailboxController`](sip-app/src/main/java/net/pilgrim/mailbox/controller/MailboxController.java)) driven by [`voicemail_app.vxml`](sip-app/src/main/resources/vxml/voicemail_app.vxml) and Cloud Object Storage.
+20. **VoiceXML-Driven Voicemail & Answering Machine Service (RFC 5552, Demo / Experimental)**:
+    - VoiceXML-driven Voicemail and Answering Machine service ([`MailboxController`](sip-app/src/main/java/net/pilgrim/mailbox/controller/MailboxController.java)) driven by [`voicemail_app.vxml`](sip-app/src/main/resources/vxml/voicemail_app.vxml) and Object Storage.
     - Personalized greeting recording and playback (`prov://<owner>/greeting.wav`) with automatic fallback to system prompts.
-    - Caller voicemail deposit with dual-tone termination (`#`, `*`, or caller hangup/BYE) and multi-tenant persistence (`<owner>/<caller>/<timestamp>.wav`).
-    - Interactive management portal with PIN authentication, message playback, save, delete, and greeting update.
-    - High-density performance: verified and benchmarked at **100 concurrent calls** in **3.8 seconds** with 100% success rate. See [docs/VOICEMAIL.md](docs/VOICEMAIL.md).
+    - Caller voicemail deposit with DTMF termination (`#` save, `*` cancel, or caller hangup/BYE) and multi-tenant persistence (`<owner>/<caller>/<timestamp>.wav`).
+    - Prototype owner management menu (greeting recording/reset and basic inbox navigation; PIN authentication and full inbox playback/deletion are not yet implemented).
+    - Concurrency benchmark: verified at **100 concurrent deposit calls** in **3.8 seconds** with 100% success rate. See [docs/VOICEMAIL.md](docs/VOICEMAIL.md).
 
 ---
 
@@ -216,48 +216,44 @@ See [k8s/README.md](k8s/README.md) for production Kubernetes manifests (`k8s/`) 
 
 ## Configuration
 
-In [`sip-app/src/main/resources/application.properties`](sip-app/src/main/resources/application.properties):
+Default development configuration in [`sip-app/src/main/resources/application.properties`](sip-app/src/main/resources/application.properties):
 
 ```properties
 micronaut.application.name=sip-app
-
-# UDP Configuration
 sip.server.udp-enabled=true
 sip.server.udp.host=0.0.0.0
-sip.server.udp.port=5060
-
-# TCP Configuration
+sip.server.udp.port=5080
 sip.server.tcp-enabled=true
 sip.server.tcp.host=0.0.0.0
-sip.server.tcp.port=5060
-
+sip.server.tcp.port=5080
+sip.server.advertised-ip=127.0.0.1
 sip.server.enabled=true
 sip.server.server-name=Micronaut-SIP/1.0
 sip.server.request-timeout-ms=5000
-sip.server.auto-cancel-enabled=true
-sip.server.trying-delay-ms=200
 
-# Token-Bucket IP Rate Limiting & Overload Protection (RFC 3261 §21.5.4)
-sip.server.rate-limit.enabled=true
-sip.server.rate-limit.requests-per-second=100
-sip.server.rate-limit.burst-capacity=200
-sip.server.rate-limit.retry-after-seconds=5
-sip.server.rate-limit.whitelist=127.0.0.1,::1,10.0.0.0/8
-sip.server.rate-limit.max-tracked-ips=10000
+# RFC 4240 NetAnn Configuration
+netann.call.max-active-announcements=2000
+netann.call.max-announcements-per-ip=2000
 
-# Structured Access Logging & MDC Tracing
-sip.server.access-log.enabled=true
-sip.server.mdc.enabled=true
+# Mailbox & Object Storage Configuration
+micronaut.object-storage.local.default.enabled=true
+micronaut.object-storage.local.default.path=build/storage/mailbox
+mailbox.enabled=true
+mailbox.user=mailbox
+mailbox.max-recording-seconds=30
+mailbox.finish-dtmf=#
 
-# DoS Flood Mitigation Limits (RFC 3261 §21.5.2)
-sip.server.max-message-size-bytes=65536
-sip.server.max-header-count=100
-sip.server.max-header-size-bytes=8192
+# MRCPv2 & Mistral Audio Configuration
+mrcp.server.enabled=true
+mrcp.server.port=1554
+mistral.audio.default-voice=en_paul_neutral
 
-# Session & Dialog Management
-sip.server.session-ttl-ms=1800000
-sip.server.max-sessions=10000
+# RTP Media Port Configuration (expand range for high concurrency, e.g. 10000-20000)
+sip.rtp.port-range-start=40000
+sip.rtp.port-range-end=40050
 ```
+
+Additional hardening options (rate limiting, `sip.server.auto-100-trying-delay-ms`, DoS limits, session caps, and Prometheus/health endpoint settings) are shown in [`k8s/sip-app/configmap.yaml`](k8s/sip-app/configmap.yaml).
 
 ---
 

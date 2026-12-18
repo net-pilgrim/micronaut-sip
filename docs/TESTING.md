@@ -9,8 +9,8 @@ flowchart TD
     L4["<b>Layer 4: Performance & Load Benchmarks</b><br/>SIPp v3.7 sustained 15,000 calls @ 50 cps & 1,000 burst calls @ 200 cps<br/>+ Netem loss benchmarks (20% & 30% packet loss)"]
     L3["<b>Layer 3: Protocol Conformance Testing</b><br/>ETSI TS 102 027-2 specification suite executed via sip-tt (100% passing)"]
     L2B["<b>Layer 2.5: BDD & Gherkin Executable Specifications</b><br/>:micronaut-sip-bdd (Cucumber-JVM: RFC 3261 basic call, RFC 2617 auth, RFC 3262 PRACK)"]
-    L2["<b>Layer 2: Full-Stack Network Integration & Application Tests</b><br/>:sip-app (65+ tests over Netty UDP, TCP, SDP, RTP, 100rel, RFC 4240 NetAnn, VoiceXML & Voicemail)"]
-    L1["<b>Layer 1: Unit & Component Isolation Tests</b><br/>:micronaut-sip (108 tests) | :micronaut-rtp (23 tests) | :micronaut-sdp (5 tests) | :micronaut-vxml (25 tests)"]
+    L2["<b>Layer 2: Full-Stack Network Integration & Application Tests</b><br/>:sip-app (Netty UDP, TCP, SDP, RTP, 100rel, RFC 4240 NetAnn, VoiceXML & Voicemail)"]
+    L1["<b>Layer 1: Unit & Component Isolation Tests</b><br/>:micronaut-sip | :micronaut-rtp | :micronaut-sdp | :micronaut-vxml | :statemachine-core | :micronaut-ccxml | :micronaut-mrcp | :micronaut-msml | :micronaut-sgw"]
     L4 --> L3
     L3 --> L2B
     L2B --> L2
@@ -51,9 +51,9 @@ flowchart TD
 | `:sip-app` | [`SipTcpIntegrationTest`](../sip-app/src/test/java/net/pilgrim/sip/SipTcpIntegrationTest.java) | 10 | End-to-end TCP streaming call flows, RFC 3262 PRACK over TCP, TCP DTMF relay, framing reassembly, RFC 5626 keep-alive, TCP SDP/RTP integration |
 | `:sip-app` | [`AnnouncementIntegrationTest`](../sip-app/src/test/java/net/pilgrim/netann/AnnouncementIntegrationTest.java) | 9 | RFC 4240 NetAnn announcement service (`annc`), `play`/`repeat`/`delay`/`duration` parameters, 20ms RTP audio streaming, auto-`BYE`, error semantics (`400`, `404`, `488`), and TCP transport |
 | `:sip-app` | [`AnnouncementSecurityAndNetworkingTest`](../sip-app/src/test/java/net/pilgrim/netann/AnnouncementSecurityAndNetworkingTest.java) | 8 | SSRF prevention (blocking private/loopback/metadata IPs), 10MB memory size caps, `repeat=forever` duration ceiling, per-IP concurrency throttling (`503`), and Contact port verification |
-| `:sip-app` | [`MailboxIntegrationTest`](../sip-app/src/test/java/net/pilgrim/mailbox/MailboxIntegrationTest.java) | 4 | Answering machine call flows (`mailbox`, `<owner>+mailbox`), VoiceXML execution, DTMF `#` completion, and object storage persistence |
-| `:sip-app` | [`MailboxRecordingServiceTest`](../sip-app/src/test/java/net/pilgrim/mailbox/MailboxRecordingServiceTest.java) | 4 | Voicemail recording persistence in Object Storage, key conventions, and caller extraction |
-| `:micronaut-sip-bdd` | [`RunCucumberTest`](../micronaut-sip-bdd/src/test/java/net/pilgrim/sip/bdd/RunCucumberTest.java) | 5 Scenarios (70 steps) | Executable RFC 3261/3262/3960/2617 Gherkin specifications: basic audio call, early media session progress, digest authentication challenge, reliable provisional PRACK handshake, and call rejection |
+| `:sip-app` | [`MailboxIntegrationTest`](../sip-app/src/test/java/net/pilgrim/mailbox/MailboxIntegrationTest.java) | Integration | Answering machine call flows (`mailbox`, `<owner>+mailbox`), VoiceXML execution, DTMF `#`/`*` completion, custom greetings, and object storage persistence |
+| `:sip-app` | [`MailboxRecordingServiceTest`](../sip-app/src/test/java/net/pilgrim/mailbox/MailboxRecordingServiceTest.java) | Unit | Voicemail recording persistence in Object Storage, key conventions, and caller extraction |
+| `:micronaut-sip-bdd` | [`RunCucumberTest`](../micronaut-sip-bdd/src/test/java/net/pilgrim/sip/bdd/RunCucumberTest.java) | Cucumber BDD | Executable RFC 3261/3262/3960/2617 Gherkin specifications: basic audio call, early media session progress, digest authentication challenge, reliable provisional PRACK handshake, and call rejection |
 | `:micronaut-vxml` | [`VxmlSessionObservabilityTest`](../micronaut-vxml/src/test/java/net/pilgrim/vxml/VxmlSessionObservabilityTest.java) | 3 | Deterministic virtual `Clock`/`ScheduledExecutorService` timers and `VxmlTraceListener` lifecycle events |
 | `:micronaut-vxml-test` | [`VxmlPlaywrightTest`](../micronaut-vxml-test/src/test/java/net/pilgrim/vxml/test/VxmlPlaywrightTest.java) | 6 | Playwright-style rendered VXML harness: 20 ms PCM frame pacing, barge-in cutoffs, virtual timeouts, perceptual `expectHeard`, and WAV/JSON/HTML trace export (see [docs/VXML-TESTING.md](VXML-TESTING.md) & [Sample Trace Report](reports/vxml-demo/REPORT.md)) |
 | `:sip-app` | [`VxmlPlaywrightIntegrationTest`](../sip-app/src/test/java/net/pilgrim/netann/VxmlPlaywrightIntegrationTest.java) | 1 | Wire-level `SipRtpVxmlCall` E2E test over live SIP `INVITE`/ACK/BYE, G.711 RTP decoding, SIP INFO & RFC 4733 DTMF, and stereo WAV export |
@@ -119,7 +119,7 @@ flowchart TD
 
 #### 9. [`SipErrorAndTryingTest`](../micronaut-sip/src/test/java/net/pilgrim/sip/SipErrorAndTryingTest.java) (3 Tests)
 - **`testSipErrorHierarchyMatching`**: Verifies declarative `@SipError` exception mapping, confirming that specific subclass handlers take precedence over general parent exception handlers.
-- **`testAuto100TryingEmittedWhenProcessingExceedsThreshold`**: Verifies RFC 3261 §17.2.1: when controller processing takes longer than `sip.server.trying-delay-ms` (default 200 ms), a non-blocking reactive timer automatically emits `100 Trying` to suppress client UDP retransmissions.
+- **`testAuto100TryingEmittedWhenProcessingExceedsThreshold`**: Verifies RFC 3261 §17.2.1: when controller processing takes longer than `sip.server.auto-100-trying-delay-ms` (default 200 ms), a non-blocking reactive timer automatically emits `100 Trying` to suppress client UDP retransmissions.
 - **`testAuto100TryingNotEmittedWhenResponseIsFast`**: Confirms that if controller processing finishes before the threshold, `100 Trying` is suppressed to conserve network bandwidth.
 
 #### 10. [`ViaHeaderTest`](../micronaut-sip/src/test/java/net/pilgrim/sip/ViaHeaderTest.java) (8 Tests)
@@ -277,7 +277,7 @@ flowchart TD
 - **`test100RelPrackFlowUdp`**: Enforces RFC 3262: executes reliable provisional response flow (`180 Ringing` with `Require: 100rel` and `RSeq`), acknowledges with client `PRACK` matching `RAck`, and completes call setup with `200 OK` and `ACK`.
 - **`testRegisterFlow`**: Validates SIP user registration (`REGISTER`), verifying Contact header echoing and custom headers (`X-Registered-User`, `Expires: 3600`).
 - **`testRegisterFlowWithExplicitUriParam`**: Tests request-URI parameter parsing over the network (`sip:registrar@127.0.0.1:5060;transport=udp`).
-- **`testOptionsFlow`**: Validates RFC 3261 §11 capability discovery (`OPTIONS`), asserting that the server returns `200 OK` with `Allow: INVITE, ACK, BYE, CANCEL, OPTIONS, REGISTER, MESSAGE, INFO, PRACK, SUBSCRIBE, NOTIFY, REFER, UPDATE, PUBLISH`.
+- **`testOptionsFlow`**: Validates RFC 3261 §11 capability discovery (`OPTIONS`), asserting that the server returns `200 OK` with a dynamically populated `Allow` header covering registered controller routes (including `INVITE`, `ACK`, `BYE`, `CANCEL`, `OPTIONS`, `REGISTER`, `MESSAGE`, `INFO`, `PRACK`).
 - **`testMessageFlow`**: Validates RFC 3428 instant messaging (`MESSAGE`), asserting `200 OK` delivery for text payloads.
 - **`testDtmfOverSipInfoMidDialog`**: Validates mid-dialog RFC 2976 / RFC 6086 DTMF relay: client transmits `INFO` with `application/dtmf-relay` (`Signal=5`, `Duration=160`), server parses `@SipDtmf` parameter, appends tone to `SipSession` attributes, and confirms with `200 OK` (`X-Received-DTMF: 5`).
 - **`testDtmfOverSipMessage`**: Validates standalone RFC 3428 instant messaging DTMF tone delivery: client sends `MESSAGE` with `application/dtmf-relay`, server resolves `@SipDtmf` and returns `200 OK`.

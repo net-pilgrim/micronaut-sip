@@ -1,6 +1,9 @@
 # VoiceXML-Driven Voicemail & Answering Machine Service (RFC 5552)
 
-A production-grade, highly-concurrent Voicemail and Answering Machine service built with **VoiceXML 2.1**, **Java 25 Virtual Threads**, **Netty Zero-Copy RTP pipelines**, and **Cloud Object Storage**.
+A demo/prototype VoiceXML-driven Voicemail and Answering Machine service built with **VoiceXML 2.1**, **Java 25 Virtual Threads**, **Netty Zero-Copy RTP pipelines**, and **Object Storage**.
+
+> [!WARNING]
+> The management portal (`manage`/`portal`/`greeting`) is currently a **demo/prototype**: PIN and caller authentication are not yet enforced, and stored-message inbox playback/deletion is incomplete (tracked in issue #33). Do not expose these endpoints unauthenticated in production.
 
 ### Quick Reference
 
@@ -78,25 +81,18 @@ sequenceDiagram
   5. Validates audio length (minimum 300ms) and uploads to `<owner>/<caller>/<timestamp>.wav`.
 
 ### 2.2 Greeting Recording Mode
-- **Target URI**: `sip:<owner>+manage@...` (or DTMF `2` from management portal)
+- **Target URI**: `sip:<owner>+greeting@...`, `sip:<owner>+manage@...` (or DTMF `2` from management portal)
 - **Flow**:
-  1. Authenticates owner via PIN (`1234`).
-  2. Prompts owner to record custom greeting after the tone.
-  3. Records up to 30 seconds of audio, terminated with `#`.
-  4. Stores audio to `<owner>/greeting.wav`.
+  1. Prompts owner to record custom greeting after the tone *(no PIN authentication yet)*.
+  2. Records audio terminated with `#`.
+  3. Stores audio to `<owner>/greeting.wav` (or resets to default system greeting via DTMF `3`).
 
-### 2.3 Management Portal (Listen, Keep, Delete)
-- **Target URI**: `sip:manage@...`, `sip:portal@...`, or pressing `*` during greeting
-- **Flow**:
-  1. Requests and validates PIN (`1234`).
-  2. Announces unread message count.
-  3. Iterates through stored voicemails playing caller ID, timestamp, and audio.
-  4. Provides interactive DTMF menu:
-     - `1`: Replay current message
-     - `2`: Save / keep message and play next
-     - `3`: Delete current message
-     - `4`: Record new personal greeting
-     - `9`: Exit portal
+### 2.3 Management Portal (Prototype)
+- **Target URI**: `sip:manage@...` or `sip:portal@...`
+- **Current status**:
+  - Presents a VoiceXML main menu (`1` inbox menu, `2` greeting menu, `*` exit) and announces stored message count.
+  - Greeting management (listen, record, restore default) is wired to `MailboxSession`.
+  - PIN authentication and full per-message inbox playback/deletion are not yet implemented (tracked in issue #33).
 
 ---
 

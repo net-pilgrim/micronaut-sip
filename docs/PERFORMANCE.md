@@ -26,7 +26,7 @@ Benchmarks evaluated startup time, memory footprint (resident set size - RSS), a
 | **Latency P50 / P95 / P99** | `52ms / 55ms / 56ms` | `52ms / 54ms / 57ms` | **Low jitter & variance** |
 
 > [!NOTE]
-> Approximately `50 ms` of the measured call latency corresponds to the simulated pickup delay in [`CallController`](../sip-app/src/main/java/net/pilgrim/controller/CallController.java); net stack processing overhead is < `2 ms`.
+> Approximately `50 ms` of the measured call latency corresponds to the simulated pickup delay passed via `X-Pickup-Delay: 50` in [`CallController`](../sip-app/src/main/java/net/pilgrim/controller/CallController.java) (its default pickup delay without the header is `300 ms`); net stack processing overhead is < `2 ms`.
 
 ### Packet Loss Resilience Benchmarks (Netem / SIPp `-lost`)
 

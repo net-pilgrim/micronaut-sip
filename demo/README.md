@@ -16,7 +16,7 @@ This demo instruments a complete, production-style SIP environment running insid
 |  - Record-Route insertion          |
 |  - In-dialog loose routing         |
 +-----------------+------------------+
-                  |  SIP/2.0/UDP (internal docker bridge)
+                  |  SIP/2.0/UDP or TCP -> 127.0.0.1:5066 (host network)
                   v
 +-----------------+------------------+
 |  Unified Micronaut SIP App         |
@@ -67,7 +67,7 @@ In Linphone's top search / dial bar, enter any of the following URIs and click *
 
 | Service | Dial URI | Expected Flow |
 |---|---|---|
-| **NetAnn Announcement** | `sip:annc@127.0.0.1:5080;transport=tcp` | Plays 440 Hz audio announcement via NetAnn and hangs up |
+| **NetAnn Announcement** | `sip:annc@127.0.0.1:5080;play=tone:440,1000;transport=tcp` | Plays 440 Hz audio announcement via NetAnn and hangs up (`play=` is mandatory per RFC 4240) |
 | **SCP Announcement Call** | `sip:scp-call@127.0.0.1:5080;transport=tcp` | Triggers SCP InitialDP, receives PlayAnnouncement, redirects to NetAnn |
 | **Early Media Demo** | `sip:early-media@127.0.0.1:5080;transport=tcp` | Sends `183 Session Progress` with early media ringback before answer |
 | **Voicemail Mailbox** | `sip:mailbox@127.0.0.1:5080;transport=tcp` | Connects interactive voicemail greeting |
@@ -141,14 +141,14 @@ Route: <sip:127.0.0.1:5080;transport=tcp;ftag=...;lr=on>
 
 ## 4. Components & Configuration
 
-- **`docker-compose.yml`**: Defines the `sip-proxy` and `sip-app` services joined on the internal bridge network `sip-net`.
+- **`docker-compose.yml`**: Defines `sip-proxy` (port `5080`), `sip-app` (port `5066`), and `seagull-scp` (port `5090` SIP / `2905` M3UA) using `network_mode: host`.
 - **`proxy/kamailio.cfg`**:
   - `mf_process_maxfwd_header`: Enforces RFC 3261 §8.1.1.6 Max-Forwards validation and decrementing.
-  - `force_rport()`: Ensures RFC 3581 symmetric response routing across container NAT.
-  - `record_route_preset("127.0.0.1:5080;transport=tcp")`: Injects routable Record-Route headers for in-dialog sequential requests.
+  - `force_rport()`: Ensures RFC 3581 symmetric response routing.
+  - `record_route_preset("127.0.0.1:5080;transport=tcp|udp;lr=on")`: Injects routable Record-Route headers matching the inbound transport.
   - `loose_route()`: Dispatches sequential requests (ACK, BYE, INFO) according to the route set.
-  - Forwarding: Routes initial dialogs (`$du = "sip:sip-app:5060"`) to the backend application.
-- **`app/Dockerfile`**: Containerizes the shaded `sip-app` fat JAR on Eclipse Temurin 25 JRE.
+  - Forwarding: Routes initial dialogs (`$du = "sip:127.0.0.1:5066;transport=..."`) to the backend application.
+- **`app/Dockerfile`**: Multi-stage build compiling and containerizing the shaded `sip-app` fat JAR on Eclipse Temurin 25 JRE as non-root UID `10001`.
 
 ---
 
@@ -287,13 +287,13 @@ docker compose -f demo/docker-compose.yml up -d seagull-scp
 ### Running the Tests
 
 1. **Protocol Verification (`test-scp.py`)**:
-   Tests both TCAP over SIP (port `5080`) and M3UA SIGTRAN (port `2905`):
+   Tests both TCAP over SIP (port `5090`) and M3UA SIGTRAN (port `2905`):
    ```bash
    # Test both SIP and M3UA
    python3 demo/test-scp.py --mode both
 
    # Test TCAP-over-SIP specifically
-   python3 demo/test-scp.py --mode sip --scp-port 5080
+   python3 demo/test-scp.py --mode sip --scp-port 5090
 
    # Test M3UA SIGTRAN specifically
    python3 demo/test-scp.py --mode m3ua --m3ua-port 2905

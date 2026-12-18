@@ -1,6 +1,6 @@
 # Kubernetes Deployment Guide for Micronaut SIP Platform
 
-This directory contains production-ready Kubernetes manifests for deploying the **Micronaut SIP Platform** application (`sip-app`), which hosts all SIP services (two-party calling, early-media, RFC 4240 NetAnn announcement media server, VoiceXML dialogs, and voicemail).
+This directory contains reference Kubernetes manifests for deploying the **Micronaut SIP Platform** application (`sip-app`), which hosts all SIP services (two-party calling, early-media, RFC 4240 NetAnn announcement media server, VoiceXML dialogs, and prototype voicemail/SGW controllers). Review security/controller gating and TLS settings before production exposure.
 
 ## Directory Layout
 
@@ -11,7 +11,7 @@ k8s/
 └── sip-app/
     ├── configmap.yaml              # Configuration properties for sip-app
     ├── deployment.yaml             # 2-replica Deployment with health/liveness probes
-    └── service.yaml                # LoadBalancer Service exposing 5060 (UDP/TCP) & 8080 (HTTP)
+    └── service.yaml                # LoadBalancer for SIP/RTP (5060/10000..10010) & ClusterIP (sip-app-mgmt) for :8080
 ```
 
 ---
@@ -98,20 +98,23 @@ Check that all pods and services are healthy:
 kubectl get pods,svc -n sip-system
 ```
 
-Check the health status:
+Check the health status (via the internal `ClusterIP` management service `sip-app-mgmt`):
 ```bash
-kubectl port-forward svc/sip-app 8080:8080 -n sip-system &
+kubectl port-forward svc/sip-app-mgmt 8080:8080 -n sip-system &
 curl -i http://localhost:8080/health
 ```
 
-Output:
+Output (Micronaut Management format):
 ```json
 {
+  "name": "sip-app",
   "status": "UP",
-  "components": {
-    "sipServer": {
+  "details": {
+    "sip": {
+      "name": "sip",
       "status": "UP",
       "details": {
+        "running": true,
         "udpPort": 5060,
         "tcpPort": 5060,
         "activeSessions": 0
@@ -121,7 +124,6 @@ Output:
 }
 ```
 
-Check NetAnn health:
 ---
 
 ## Test Signaling via SIPp
@@ -131,7 +133,7 @@ Run a test call against the deployed `sip-app` LoadBalancer IP:
 sipp -sn uac -s 100 <EXTERNAL-IP>:5060 -m 10 -l 1
 ```
 
-Run a test announcement against NetAnn on `sip-app`:
+Run a test announcement against NetAnn on `sip-app` (`play=` is required per RFC 4240):
 ```bash
-sipp -sn uac -s annc <EXTERNAL-IP>:5060 -m 1 -l 1
+sipp -sn uac -s "annc;play=tone:440,1000" <EXTERNAL-IP>:5060 -m 1 -l 1
 ```

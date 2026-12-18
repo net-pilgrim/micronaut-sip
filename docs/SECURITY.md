@@ -8,8 +8,8 @@
 
 ## Reporting a Vulnerability
 
-If you discover a security vulnerability within Micronaut SIP, please DO create a public issue.
-I want security issues to be visible and addressed by community also.
+If you discover a security vulnerability within Micronaut SIP, please **do not** open a public issue.
+Instead, report it privately using [GitHub Private Vulnerability Reporting (Security Advisories)](https://github.com/net-pilgrim/micronaut-sip/security/advisories/new) so maintainers can investigate, prepare a fix, and coordinate disclosure before public release.
 
 Please include:
 - A description of the vulnerability and its potential impact.

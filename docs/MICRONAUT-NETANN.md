@@ -77,8 +77,8 @@ sip:annc@<media-server-host>[:<port>];play=<url>[;repeat=<count>][;delay=<ms>][;
 | `repeat` | Integer / `"forever"` | `1` | Number of times the announcement should be played sequentially. Value `-1` or `"forever"` loops continuously until caller hangs up. | RFC 4240 §3.2 |
 | `delay` | Long (milliseconds) | `0` | Delay between consecutive announcement repetitions in milliseconds. Zero inserts no silence between loops. | RFC 4240 §3.2 |
 | `duration` | Long (milliseconds) | Unlimited | Maximum duration the media server will play before prematurely terminating the call with an in-dialog `BYE`. | RFC 4240 §3.2 |
-| `locale` | RFC 3066 language code | `en` | Preferred language or regional dialect hint for selecting localized audio assets (e.g. `en-US`, `de-DE`). | RFC 4240 §3.4 |
-| `content-type` | MIME type | `audio/x-wav` | MIME type hint for audio container decoding. | RFC 4240 §3.5 |
+| `locale` | RFC 3066 language code | `en` | *(Parsed/reserved — not yet used for localized asset selection.)* | RFC 4240 §3.4 |
+| `content-type` | MIME type | `audio/x-wav` | *(Parsed/reserved — not yet used to override container decoding.)* | RFC 4240 §3.5 |
 
 ### Supported Audio Prompt Schemes (`play=`)
 

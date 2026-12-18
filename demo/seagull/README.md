@@ -3,7 +3,7 @@
 This directory contains Seagull configurations and scenarios for running Seagull as an **SCP (Service Control Point)** simulating CAMEL / INAP call routing with the Signalling Gateway (`sip-app`).
 
 Supported protocols:
-1. **TCAP over SIP** (port `5080`)
+1. **TCAP over SIP** (port `5090`)
 2. **M3UA / SS7 SIGTRAN** (port `2905`)
 
 ---
@@ -40,7 +40,7 @@ Use the test script `demo/test-scp.py`:
 
 ```bash
 # Test TCAP over SIP to Seagull SCP
-python3 demo/test-scp.py --mode sip --scp-port 5080
+python3 demo/test-scp.py --mode sip --scp-port 5090
 
 # Test M3UA SIGTRAN to Seagull SCP
 python3 demo/test-scp.py --mode m3ua --m3ua-port 2905
