@@ -1,0 +1,251 @@
+name: CI / CD
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  release:
+    types: [ published ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build-and-test:
+    name: Build & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          java-version: '25'
+          distribution: 'zulu'
+          cache: 'gradle'
+
+      - name: Make Gradle Wrapper Executable
+        run: chmod +x gradlew
+
+      - name: Build and Run Tests
+        run: ./gradlew -PbuildNumber=${{ github.run_number }} check test --continue --info
+
+      - name: Archive Test Reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: test-reports
+          path: |
+            **/build/reports/tests/
+            **/build/test-results/
+
+      - name: Build Test Reports Site
+        if: always() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && github.event_name != 'pull_request'
+        run: |
+          mkdir -p _site
+          for report_dir in */build/reports/tests/test demo/*/build/reports/tests/test; do
+            if [ -d "$report_dir" ]; then
+              mod=$(basename "$(dirname "$(dirname "$(dirname "$(dirname "$report_dir")")")")")
+              mkdir -p "_site/$mod"
+              cp -r "$report_dir/"* "_site/$mod/"
+            fi
+          done
+          for jacoco_dir in */build/reports/jacoco/test/html demo/*/build/reports/jacoco/test/html; do
+            if [ -d "$jacoco_dir" ]; then
+              mod=$(basename "$(dirname "$(dirname "$(dirname "$(dirname "$(dirname "$jacoco_dir")")")")")")
+              mkdir -p "_site/$mod/coverage"
+              cp -r "$jacoco_dir/"* "_site/$mod/coverage/"
+            fi
+          done
+          python3 -c '
+          import os, glob, xml.etree.ElementTree as ET
+          from pathlib import Path
+          modules = []
+          total_tests = total_failures = total_errors = total_skipped = 0
+          mod_stats = {}
+          for mod_dir in glob.glob("*/build/test-results/test") + glob.glob("demo/*/build/test-results/test"):
+              mod = Path(mod_dir).parents[2].name
+              t = f = e = s = 0
+              for xml_path in glob.glob(os.path.join(mod_dir, "TEST-*.xml")):
+                  try:
+                      root = ET.parse(xml_path).getroot()
+                      t += int(root.attrib.get("tests", 0))
+                      f += int(root.attrib.get("failures", 0))
+                      e += int(root.attrib.get("errors", 0))
+                      s += int(root.attrib.get("skipped", 0))
+                  except Exception:
+                      pass
+              if os.path.exists(os.path.join("_site", mod)):
+                  mod_stats[mod] = {"tests": t, "failures": f, "errors": e, "skipped": s}
+                  total_tests += t
+                  total_failures += f
+                  total_errors += e
+                  total_skipped += s
+
+          # Parse JaCoCo XML reports for coverage
+          jacoco_stats = {}
+          total_line_missed = total_line_covered = 0
+          total_branch_missed = total_branch_covered = 0
+          for xml_path in glob.glob("*/build/reports/jacoco/test/jacocoTestReport.xml") + glob.glob("demo/*/build/reports/jacoco/test/jacocoTestReport.xml"):
+              mod = Path(xml_path).parents[4].name
+              try:
+                  tree = ET.parse(xml_path)
+                  root = tree.getroot()
+                  line_missed = line_covered = branch_missed = branch_covered = 0
+                  for child in root:
+                      if child.tag == "counter":
+                          c_type = child.attrib.get("type")
+                          if c_type == "LINE":
+                              line_missed = int(child.attrib.get("missed", 0))
+                              line_covered = int(child.attrib.get("covered", 0))
+                          elif c_type == "BRANCH":
+                              branch_missed = int(child.attrib.get("missed", 0))
+                              branch_covered = int(child.attrib.get("covered", 0))
+                  total_l = line_missed + line_covered
+                  line_pct = (line_covered / total_l * 100) if total_l > 0 else 0.0
+                  total_b = branch_missed + branch_covered
+                  branch_pct = (branch_covered / total_b * 100) if total_b > 0 else 0.0
+                  jacoco_stats[mod] = {
+                      "line_pct": line_pct,
+                      "branch_pct": branch_pct,
+                      "has_coverage": True
+                  }
+                  total_line_missed += line_missed
+                  total_line_covered += line_covered
+                  total_branch_missed += branch_missed
+                  total_branch_covered += branch_covered
+              except Exception:
+                  pass
+
+          tot_l_all = total_line_missed + total_line_covered
+          overall_line_pct = (total_line_covered / tot_l_all * 100) if tot_l_all > 0 else 0.0
+          tot_b_all = total_branch_missed + total_branch_covered
+          overall_branch_pct = (total_branch_covered / tot_b_all * 100) if tot_b_all > 0 else 0.0
+
+          html = f"""<!DOCTYPE html>
+          <html>
+          <head>
+              <meta charset="utf-8">
+              <title>Test Reports - Run ${{ github.run_number }}</title>
+              <style>
+                  body {{ font-family: sans-serif; margin: 40px; background: #f4f6f9; color: #333; }}
+                  h1, h2 {{ color: #111; }}
+                  .meta {{ background: #fff; padding: 20px; border-radius: 8px; box-shadow: 0 2px 4px rgba(0,0,0,0.1); margin-bottom: 20px; }}
+                  table {{ width: 100%; border-collapse: collapse; background: #fff; border-radius: 8px; overflow: hidden; box-shadow: 0 2px 4px rgba(0,0,0,0.1); }}
+                  th, td {{ padding: 12px 15px; text-align: left; border-bottom: 1px solid #eee; }}
+                  th {{ background: #007bff; color: #fff; }}
+                  tr:hover {{ background: #f1f1f1; }}
+              </style>
+          </head>
+          <body>
+              <h1>Test Reports Dashboard</h1>
+              <div class="meta">
+                  <p><strong>Commit SHA:</strong> ${{ github.sha }}</p>
+                  <p><strong>Run Number:</strong> ${{ github.run_number }}</p>
+                  <p><strong>Total Tests:</strong> {total_tests} | <strong>Failures:</strong> {total_failures} | <strong>Errors:</strong> {total_errors} | <strong>Skipped:</strong> {total_skipped}</p>
+                  <p><strong>Overall Line Coverage:</strong> {overall_line_pct:.2f}% | <strong>Overall Branch Coverage:</strong> {overall_branch_pct:.2f}%</p>
+              </div>
+              <h2>Modules</h2>
+              <table>
+                  <thead>
+                      <tr>
+                          <th>Module</th>
+                          <th>Tests</th>
+                          <th>Failures</th>
+                          <th>Errors</th>
+                          <th>Skipped</th>
+                          <th>Coverage</th>
+                          <th>Report</th>
+                      </tr>
+                  </thead>
+                  <tbody>
+          """
+          for mod, stats in sorted(mod_stats.items()):
+              cov = jacoco_stats.get(mod, {})
+              if cov.get("has_coverage"):
+                  cov_str = f"""{cov["line_pct"]:.2f}% (Branch: {cov["branch_pct"]:.2f}%) <a href="./{mod}/coverage/index.html">Coverage</a>"""
+              else:
+                  cov_str = "N/A"
+              html += f"""
+                      <tr>
+                          <td><strong>{mod}</strong></td>
+                          <td>{stats["tests"]}</td>
+                          <td>{stats["failures"]}</td>
+                          <td>{stats["errors"]}</td>
+                          <td>{stats["skipped"]}</td>
+                          <td>{cov_str}</td>
+                          <td><a href="./{mod}/index.html">View Report</a></td>
+                      </tr>
+              """
+          html += """
+                  </tbody>
+              </table>
+          </body>
+          </html>
+          """
+          with open("_site/index.html", "w") as f:
+              f.write(html)
+          '
+
+      - name: Upload Pages Artifact
+        if: always() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && github.event_name != 'pull_request'
+        uses: actions/upload-pages-artifact@v5
+        with:
+          path: _site
+
+  publish:
+    name: Publish Library to GitHub Packages
+    needs: build-and-test
+    if: (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master' || github.event_name == 'release') && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Code
+        uses: actions/checkout@v7
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v6
+        with:
+          java-version: '25'
+          distribution: 'zulu'
+          cache: 'gradle'
+
+      - name: Make Gradle Wrapper Executable
+        run: chmod +x gradlew
+
+      - name: Publish to GitHub Packages
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITHUB_ACTOR: ${{ github.actor }}
+          GITHUB_REPOSITORY: ${{ github.repository }}
+        run: >-
+          ./gradlew -PbuildNumber=${{ github.run_number }}
+          :statemachine-core:publishAllPublicationsToGitHubPackagesRepository
+          :micronaut-sdp:publishAllPublicationsToGitHubPackagesRepository
+          :micronaut-rtp:publishAllPublicationsToGitHubPackagesRepository
+          :micronaut-sip:publishAllPublicationsToGitHubPackagesRepository
+          :micronaut-mrcp:publishAllPublicationsToGitHubPackagesRepository
+          :micronaut-vxml:publishAllPublicationsToGitHubPackagesRepository
+          :micronaut-msml:publishAllPublicationsToGitHubPackagesRepository
+
+  deploy-pages:
+    name: Deploy Test Reports to GitHub Pages
+    needs: build-and-test
+    if: always() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && github.event_name != 'pull_request'
+    permissions:
+      pages: write
+      id-token: write
+    concurrency:
+      group: pages
+      cancel-in-progress: false
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    runs-on: ubuntu-latest
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5
