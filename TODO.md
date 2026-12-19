@@ -1,6 +1,6 @@
 # TODO (prioritized: low-hanging fruits first)
 
-This backlog tracks remaining implementation gaps across `micronaut-sip`, `micronaut-rtp`, `micronaut-vxml`, `micronaut-mrcp`, and `sip-app`.
+This backlog tracks remaining implementation gaps across `micronaut-sip`, `micronaut-rtp`, `micronaut-vxml`, `micronaut-mrcp`, `micronaut-sgw`, and `demo/sip-app`.
 
 ## 1) Low-hanging fruits (high value, small scope)
 
@@ -74,3 +74,14 @@ This backlog tracks remaining implementation gaps across `micronaut-sip`, `micro
    - **Why:** Preserve interpreter neutrality while enabling model/provider swaps.
    - **Implemented:** `:micronaut-vxml` defines `AsrClient`/`TtsClient`; `:micronaut-mrcp` provides VoiceXML adapters and tests. ASR can use an MRCP connection or the in-process Mistral client; TTS currently uses the Mistral audio client.
    - **Remaining:** Integrate and test the intended external Whisper-compatible ASR and separate TTS backend through the MRCP adapter layer.
+
+## 5) SIGTRAN / SS7 track
+
+14. **Minimal ITU-T ISUP implementation (`IAM`, `ACM`, `ANM`, `REL`, `RLC`) over M3UA (`SI=5`)**
+   - **Why:** Complements the existing M3UA/SCCP/TCAP/INAP stack in `micronaut-sgw` with basic SS7 call control (~500–700 LOC) without ASN.1 BER or SCCP overhead, and unlocks SIP-I (RFC 3398) / PSTN trunk simulation.
+   - **Where:** `micronaut-sgw` (new `isup` package reusing `M3uaMessage.data(..., si=5, ...)` and Q.763 BCD / Q.850 cause helpers from `InapCamelCodec`), `demo/sigtran-sim` (optional `isup:` scenario step support).
+   - **Scope (MVP):**
+     - ITU-T Q.763 binary codec: 12-bit LE CIC + message type + fixed/pointer-variable/optional TLV sections for `IAM` (Called/Calling Party Number), `ACM` (Backward Call Indicators), `ANM`, `REL` (Q.850 Cause Indicators), and `RLC`.
+     - Minimal Q.764 per-CIC call state machine (`IDLE → PROCEEDING → ALERTING → ACTIVE → RELEASING → IDLE`), glare tie-breaking, and core timers (`T7`, `T1`/`T5`).
+     - Explicitly deferred until needed: circuit maintenance (`GRS`/`GRA`/`BLO`/`UBL`/`RSC`/`CGB`/`COT`), overlap dialing (`SAM`), `CPG`/`SUS`/`RES`, and ANSI T1.113 variants.
+   - **Done when:** Unit tests verify Q.763 encode/decode round-trips for all 5 messages and an end-to-end M3UA `SI=5` `IAM → ACM → ANM → REL → RLC` call flow completes cleanly over SCTP/TCP.
