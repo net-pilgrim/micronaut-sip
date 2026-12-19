@@ -29,11 +29,11 @@ export SIP_RTP_PORT_RANGE_END="$RTP_PORT_END"
 
 if [ "$TARGET" = "native" ]; then
     echo "=== Starting SIP Server (GraalVM Native Image) ==="
-    if [ ! -f "sip-app/build/native/nativeCompile/sip-app" ]; then
-        echo "Error: Native executable sip-app/build/native/nativeCompile/sip-app not found!"
+    if [ ! -f "demo/sip-app/build/native/nativeCompile/sip-app" ]; then
+        echo "Error: Native executable demo/sip-app/build/native/nativeCompile/sip-app not found!"
         exit 1
     fi
-    ./sip-app/build/native/nativeCompile/sip-app > perf/netann.log 2>&1 &
+    ./demo/sip-app/build/native/nativeCompile/sip-app > perf/netann.log 2>&1 &
     SERVER_PID=$!
 elif [ "$TARGET" = "jvm" ]; then
     echo "=== Starting SIP Server (JVM) ==="
@@ -41,7 +41,7 @@ elif [ "$TARGET" = "jvm" ]; then
         export PATH="$JAVA_HOME/bin:$PATH"
     fi
     export JAVA_OPTS="${JAVA_OPTS:--Xms1g -Xmx4g}"
-    sip-app/build/install/sip-app/bin/sip-app > perf/netann.log 2>&1 &
+    demo/sip-app/build/install/sip-app/bin/sip-app > perf/netann.log 2>&1 &
     SERVER_PID=$!
 else
     echo "Unknown target: $TARGET. Use 'native' or 'jvm'."

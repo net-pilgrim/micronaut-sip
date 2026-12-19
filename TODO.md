@@ -16,19 +16,19 @@ This backlog tracks remaining implementation gaps across `micronaut-sip`, `micro
 
 3. **Add sample handlers + tests for one new method family (`SUBSCRIBE/NOTIFY`)**
    - **Why:** Integration tests currently assert `SUBSCRIBE` returns `405`; adding one real flow quickly demonstrates extensibility.
-   - **Where:** `sip-app/src/main/java/net/pilgrim/controller/CallController.java`, `sip-app/src/test/java/net/pilgrim/sip/SipIntegrationTest.java`.
+   - **Where:** `demo/sip-app/src/main/java/net/pilgrim/controller/CallController.java`, `demo/sip-app/src/test/java/net/pilgrim/sip/SipIntegrationTest.java`.
    - **Done when:** A `SUBSCRIBE` request can establish a basic subscription and `NOTIFY` can be emitted/validated in tests.
 
 4. **Make REGISTER behavior stateful (in-memory registrar with `Expires`)**
    - **Why:** REGISTER currently returns static success headers; no contact store/lifecycle exists.
-   - **Where:** `sip-app/src/main/java/net/pilgrim/controller/CallController.java`, new registrar component in `micronaut-sip` or `sip-app`.
+   - **Where:** `demo/sip-app/src/main/java/net/pilgrim/controller/CallController.java`, new registrar component in `micronaut-sip` or `sip-app`.
    - **Done when:** REGISTER adds/refreshes/removes contact bindings (`Expires: 0` removes), and lookup is test-covered.
 
 ## 2) Medium effort, strong protocol value
 
 5. ~~**Reliable provisional responses (`100rel`) and `PRACK` transaction support (RFC 3262)**~~ [DONE]
    - **Why:** `CallController` advertises `Supported: ... 100rel`, but no PRACK flow is implemented.
-   - **Where:** `sip-app/src/main/java/net/pilgrim/controller/CallController.java`, `micronaut-sip` routing/transaction logic.
+   - **Where:** `demo/sip-app/src/main/java/net/pilgrim/controller/CallController.java`, `micronaut-sip` routing/transaction logic.
    - **Done when:** `Require: 100rel` + `RSeq` + `PRACK` handshake works over UDP/TCP with integration tests.
 
 6. **Digest authentication (`401/407`) helpers and filter**

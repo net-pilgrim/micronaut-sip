@@ -13,7 +13,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends libsctp1 \
     && chown -R 10001:10001 /home/app /tmp/mailbox
 
 WORKDIR /home/app
-COPY --from=builder --chown=10001:10001 /workspace/sip-app/build/libs/sip-app-*-all.jar /home/app/application.jar
+COPY --from=builder --chown=10001:10001 /workspace/demo/sip-app/build/libs/sip-app-*-all.jar /home/app/application.jar
 
 USER 10001:10001
 

@@ -47,16 +47,16 @@ flowchart TD
 | `:micronaut-rtp` | [`RtpStreamingTest`](../micronaut-rtp/src/test/java/net/pilgrim/sip/rtp/RtpStreamingTest.java) | 3 | RFC 3550 packet serialization, header flag parsing, and offline sender/receiver streaming |
 | `:micronaut-rtp` | [`RtpMediaManagerTest`](../micronaut-rtp/src/test/java/net/pilgrim/sip/rtp/media/RtpMediaManagerTest.java) | 3 | Concurrent media session allocation, dedicated Netty event loop group isolation, and lifecycle teardown |
 | `:micronaut-rtp` | [`RtpAudioHookTest`](../micronaut-rtp/src/test/java/net/pilgrim/sip/rtp/media/RtpAudioHookTest.java) | 6 | Inbound/outbound audio processing hooks, Goertzel dual-tone multifrequency detector, voice activity detection, and reactive PCM frame streaming |
-| `:sip-app` | [`SipIntegrationTest`](../sip-app/src/test/java/net/pilgrim/sip/SipIntegrationTest.java) | 26 | Live UDP network call flows, RFC 3960 early-media in-band ringback, RFC 3262 100rel PRACK flow, mid-dialog INFO DTMF relay, late/early-offer SDP, dynamic RTP probe, netem packet drop resilience |
-| `:sip-app` | [`SipTcpIntegrationTest`](../sip-app/src/test/java/net/pilgrim/sip/SipTcpIntegrationTest.java) | 10 | End-to-end TCP streaming call flows, RFC 3262 PRACK over TCP, TCP DTMF relay, framing reassembly, RFC 5626 keep-alive, TCP SDP/RTP integration |
-| `:sip-app` | [`AnnouncementIntegrationTest`](../sip-app/src/test/java/net/pilgrim/netann/AnnouncementIntegrationTest.java) | 9 | RFC 4240 NetAnn announcement service (`annc`), `play`/`repeat`/`delay`/`duration` parameters, 20ms RTP audio streaming, auto-`BYE`, error semantics (`400`, `404`, `488`), and TCP transport |
-| `:sip-app` | [`AnnouncementSecurityAndNetworkingTest`](../sip-app/src/test/java/net/pilgrim/netann/AnnouncementSecurityAndNetworkingTest.java) | 8 | SSRF prevention (blocking private/loopback/metadata IPs), 10MB memory size caps, `repeat=forever` duration ceiling, per-IP concurrency throttling (`503`), and Contact port verification |
-| `:sip-app` | [`MailboxIntegrationTest`](../sip-app/src/test/java/net/pilgrim/mailbox/MailboxIntegrationTest.java) | Integration | Answering machine call flows (`mailbox`, `<owner>+mailbox`), VoiceXML execution, DTMF `#`/`*` completion, custom greetings, and object storage persistence |
-| `:sip-app` | [`MailboxRecordingServiceTest`](../sip-app/src/test/java/net/pilgrim/mailbox/MailboxRecordingServiceTest.java) | Unit | Voicemail recording persistence in Object Storage, key conventions, and caller extraction |
+| `:sip-app` | [`SipIntegrationTest`](../demo/sip-app/src/test/java/net/pilgrim/sip/SipIntegrationTest.java) | 26 | Live UDP network call flows, RFC 3960 early-media in-band ringback, RFC 3262 100rel PRACK flow, mid-dialog INFO DTMF relay, late/early-offer SDP, dynamic RTP probe, netem packet drop resilience |
+| `:sip-app` | [`SipTcpIntegrationTest`](../demo/sip-app/src/test/java/net/pilgrim/sip/SipTcpIntegrationTest.java) | 10 | End-to-end TCP streaming call flows, RFC 3262 PRACK over TCP, TCP DTMF relay, framing reassembly, RFC 5626 keep-alive, TCP SDP/RTP integration |
+| `:sip-app` | [`AnnouncementIntegrationTest`](../demo/sip-app/src/test/java/net/pilgrim/netann/AnnouncementIntegrationTest.java) | 9 | RFC 4240 NetAnn announcement service (`annc`), `play`/`repeat`/`delay`/`duration` parameters, 20ms RTP audio streaming, auto-`BYE`, error semantics (`400`, `404`, `488`), and TCP transport |
+| `:sip-app` | [`AnnouncementSecurityAndNetworkingTest`](../demo/sip-app/src/test/java/net/pilgrim/netann/AnnouncementSecurityAndNetworkingTest.java) | 8 | SSRF prevention (blocking private/loopback/metadata IPs), 10MB memory size caps, `repeat=forever` duration ceiling, per-IP concurrency throttling (`503`), and Contact port verification |
+| `:sip-app` | [`MailboxIntegrationTest`](../demo/sip-app/src/test/java/net/pilgrim/mailbox/MailboxIntegrationTest.java) | Integration | Answering machine call flows (`mailbox`, `<owner>+mailbox`), VoiceXML execution, DTMF `#`/`*` completion, custom greetings, and object storage persistence |
+| `:sip-app` | [`MailboxRecordingServiceTest`](../demo/sip-app/src/test/java/net/pilgrim/mailbox/MailboxRecordingServiceTest.java) | Unit | Voicemail recording persistence in Object Storage, key conventions, and caller extraction |
 | `:micronaut-sip-bdd` | [`RunCucumberTest`](../micronaut-sip-bdd/src/test/java/net/pilgrim/sip/bdd/RunCucumberTest.java) | Cucumber BDD | Executable RFC 3261/3262/3960/2617 Gherkin specifications: basic audio call, early media session progress, digest authentication challenge, reliable provisional PRACK handshake, and call rejection |
 | `:micronaut-vxml` | [`VxmlSessionObservabilityTest`](../micronaut-vxml/src/test/java/net/pilgrim/vxml/VxmlSessionObservabilityTest.java) | 3 | Deterministic virtual `Clock`/`ScheduledExecutorService` timers and `VxmlTraceListener` lifecycle events |
 | `:micronaut-vxml-test` | [`VxmlPlaywrightTest`](../micronaut-vxml-test/src/test/java/net/pilgrim/vxml/test/VxmlPlaywrightTest.java) | 6 | Playwright-style rendered VXML harness: 20 ms PCM frame pacing, barge-in cutoffs, virtual timeouts, perceptual `expectHeard`, and WAV/JSON/HTML trace export (see [docs/VXML-TESTING.md](VXML-TESTING.md) & [Sample Trace Report](reports/vxml-demo/REPORT.md)) |
-| `:sip-app` | [`VxmlPlaywrightIntegrationTest`](../sip-app/src/test/java/net/pilgrim/netann/VxmlPlaywrightIntegrationTest.java) | 1 | Wire-level `SipRtpVxmlCall` E2E test over live SIP `INVITE`/ACK/BYE, G.711 RTP decoding, SIP INFO & RFC 4733 DTMF, and stereo WAV export |
+| `:sip-app` | [`VxmlPlaywrightIntegrationTest`](../demo/sip-app/src/test/java/net/pilgrim/netann/VxmlPlaywrightIntegrationTest.java) | 1 | Wire-level `SipRtpVxmlCall` E2E test over live SIP `INVITE`/ACK/BYE, G.711 RTP decoding, SIP INFO & RFC 4733 DTMF, and stereo WAV export |
 
 ---
 
@@ -265,7 +265,7 @@ flowchart TD
 
 ### Detailed Breakdown: `:sip-app` Integration Suites (38 Tests)
 
-#### 1. [`SipIntegrationTest`](../sip-app/src/test/java/net/pilgrim/sip/SipIntegrationTest.java) (25 Tests over UDP)
+#### 1. [`SipIntegrationTest`](../demo/sip-app/src/test/java/net/pilgrim/sip/SipIntegrationTest.java) (25 Tests over UDP)
 - **`testServerIsRunning`**: Asserts that the Netty NIO datagram channel successfully binds to port 5060 and the application context starts cleanly.
 - **`testFullCallFlow`**: Executes complete RFC 3261 terminating dialog lifecycle over live UDP sockets:
   1. Client sends `INVITE` with SDP offer.
@@ -298,7 +298,7 @@ flowchart TD
 - **`testDynamicRtpPortAllocatedAndReleasedOnBye`**: Verifies that `CallController` allocates a dynamic Netty RTP port from `MediaPortManager` during call setup and deterministically releases it upon `BYE`.
 - **`testAckTriggersRtpProbeOverUdp`**: Verifies that receiving an `ACK` on a confirmed dialog triggers an initial RTP media probe packet to the client's negotiated media address over UDP.
 
-#### 2. [`SipTcpIntegrationTest`](../sip-app/src/test/java/net/pilgrim/sip/SipTcpIntegrationTest.java) (10 Tests over TCP)
+#### 2. [`SipTcpIntegrationTest`](../demo/sip-app/src/test/java/net/pilgrim/sip/SipTcpIntegrationTest.java) (10 Tests over TCP)
 - **`testTcpServerIsRunning`**: Verifies that Netty TCP server socket channel binds and accepts incoming TCP connections on port 5060.
 - **`testFullCallFlowOverTcp`**: Executes the complete call signaling flow (`INVITE` -> `180 Ringing` -> `200 OK` -> `ACK` -> `BYE` -> `200 OK`) over a persistent, multiplexed TCP stream socket.
 - **`test100RelPrackFlowTcp`**: Validates RFC 3262 reliable provisional response and PRACK exchange over a persistent, multiplexed TCP stream socket.
@@ -310,7 +310,7 @@ flowchart TD
 - **`testLateOfferAnswerFlowOverTcp`**: Validates RFC 3261 / RFC 3264 late-offer/answer flow over persistent TCP streaming connections.
 - **`testAckTriggersRtpProbeWhenSignalingIsTcp`**: Confirms that RTP media sessions and probe packets are properly coordinated even when SIP signaling operates over TCP.
 
-#### 3. [`SipAppTest`](../sip-app/src/test/java/net/pilgrim/SipAppTest.java) (3 Tests)
+#### 3. [`SipAppTest`](../demo/sip-app/src/test/java/net/pilgrim/SipAppTest.java) (3 Tests)
 - **`testItWorks`**: Validates Micronaut dependency injection context initialization and verifies that `SipUdpServer` and `SipTcpServer` singleton beans are wired correctly.
 - **`testExecutableMethodProcessorRegisteredRoutes`**: Asserts that `SipControllerProcessor` discovered and compiled all `@SipController` method routes into `SipRouteRegistry` at compile time without reflection.
 - **`testDuplicateRouteDetectionThrowsException`**: Asserts that registering duplicate controller routes for the same SIP method throws a configuration exception during bootstrap to prevent ambiguous dispatching.
@@ -319,7 +319,7 @@ flowchart TD
 
 ### Detailed Breakdown: `:sip-app` NetAnn & Mailbox Suites
 
-#### 1. [`AnnouncementIntegrationTest`](../sip-app/src/test/java/net/pilgrim/netann/AnnouncementIntegrationTest.java) (9 Tests)
+#### 1. [`AnnouncementIntegrationTest`](../demo/sip-app/src/test/java/net/pilgrim/netann/AnnouncementIntegrationTest.java) (9 Tests)
 - **`testSuccessfulAnnouncementPlaybackAndRtpStreaming`**: Validates complete RFC 4240 NetAnn announcement lifecycle: sends `INVITE sip:annc@...;play=tone:440` with SDP offer, verifies `200 OK` with negotiated SDP answer, sends `ACK`, and confirms reception of live 20ms G.711 $\mu$-law RTP audio packets over UDP.
 - **`testAnnouncementCompletionEmitsBye`**: Verifies RFC 4240 §2 termination: media server streams the entire configured audio prompt and automatically initiates call teardown by sending an in-dialog `BYE` request to the client upon playback completion.
 - **`testMissingPlayParameterReturns400`**: Enforces RFC 4240 §2 mandatory parameter validation: an `INVITE` to `sip:annc@...` lacking the mandatory `play=` parameter is immediately rejected with `400 Bad Request` and reason `"Mandatory play parameter missing"`.
@@ -375,7 +375,7 @@ Execute a specific test class:
 View HTML test execution reports:
 ```bash
 open micronaut-sip/build/reports/tests/test/index.html
-open sip-app/build/reports/tests/test/index.html
+open demo/sip-app/build/reports/tests/test/index.html
 ```
 
 ---

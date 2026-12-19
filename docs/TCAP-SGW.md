@@ -221,7 +221,7 @@ sequenceDiagram
 
 ## 8. Configuration
 
-In `sip-app/src/main/resources/application.properties`:
+In `demo/sip-app/src/main/resources/application.properties`:
 
 ```properties
 # Dummy Signalling Gateway (SGW) Configuration
@@ -269,7 +269,7 @@ The Signalling Gateway supports interworking with an external **Seagull** simula
 
 ### Configuration Properties
 
-In `sip-app/src/main/resources/application.properties`:
+In `demo/sip-app/src/main/resources/application.properties`:
 
 ```properties
 # External SCP (Seagull) Settings

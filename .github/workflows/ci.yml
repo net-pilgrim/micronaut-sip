@@ -47,27 +47,28 @@ jobs:
         if: always() && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/master') && github.event_name != 'pull_request'
         run: |
           mkdir -p _site
-          for report_dir in */build/reports/tests/test; do
+          for report_dir in */build/reports/tests/test demo/*/build/reports/tests/test; do
             if [ -d "$report_dir" ]; then
-              mod=$(echo "$report_dir" | cut -d'/' -f1)
+              mod=$(basename "$(dirname "$(dirname "$(dirname "$(dirname "$report_dir")")")")")
               mkdir -p "_site/$mod"
               cp -r "$report_dir/"* "_site/$mod/"
             fi
           done
-          for jacoco_dir in */build/reports/jacoco/test/html; do
+          for jacoco_dir in */build/reports/jacoco/test/html demo/*/build/reports/jacoco/test/html; do
             if [ -d "$jacoco_dir" ]; then
-              mod=$(echo "$jacoco_dir" | cut -d'/' -f1)
+              mod=$(basename "$(dirname "$(dirname "$(dirname "$(dirname "$(dirname "$jacoco_dir")")")")")")
               mkdir -p "_site/$mod/coverage"
               cp -r "$jacoco_dir/"* "_site/$mod/coverage/"
             fi
           done
           python3 -c '
           import os, glob, xml.etree.ElementTree as ET
+          from pathlib import Path
           modules = []
           total_tests = total_failures = total_errors = total_skipped = 0
           mod_stats = {}
-          for mod_dir in glob.glob("*/build/test-results/test"):
-              mod = mod_dir.split(os.sep)[0]
+          for mod_dir in glob.glob("*/build/test-results/test") + glob.glob("demo/*/build/test-results/test"):
+              mod = Path(mod_dir).parents[2].name
               t = f = e = s = 0
               for xml_path in glob.glob(os.path.join(mod_dir, "TEST-*.xml")):
                   try:
@@ -89,8 +90,8 @@ jobs:
           jacoco_stats = {}
           total_line_missed = total_line_covered = 0
           total_branch_missed = total_branch_covered = 0
-          for xml_path in glob.glob("*/build/reports/jacoco/test/jacocoTestReport.xml"):
-              mod = xml_path.split(os.sep)[0]
+          for xml_path in glob.glob("*/build/reports/jacoco/test/jacocoTestReport.xml") + glob.glob("demo/*/build/reports/jacoco/test/jacocoTestReport.xml"):
+              mod = Path(xml_path).parents[4].name
               try:
                   tree = ET.parse(xml_path)
                   root = tree.getroot()

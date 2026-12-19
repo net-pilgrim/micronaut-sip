@@ -26,7 +26,7 @@ Benchmarks evaluated startup time, memory footprint (resident set size - RSS), a
 | **Latency P50 / P95 / P99** | `52ms / 55ms / 56ms` | `52ms / 54ms / 57ms` | **Low jitter & variance** |
 
 > [!NOTE]
-> Approximately `50 ms` of the measured call latency corresponds to the simulated pickup delay passed via `X-Pickup-Delay: 50` in [`CallController`](../sip-app/src/main/java/net/pilgrim/controller/CallController.java) (its default pickup delay without the header is `300 ms`); net stack processing overhead is < `2 ms`.
+> Approximately `50 ms` of the measured call latency corresponds to the simulated pickup delay passed via `X-Pickup-Delay: 50` in [`CallController`](../demo/sip-app/src/main/java/net/pilgrim/controller/CallController.java) (its default pickup delay without the header is `300 ms`); net stack processing overhead is < `2 ms`.
 
 ### Packet Loss Resilience Benchmarks (Netem / SIPp `-lost`)
 
@@ -80,7 +80,7 @@ xychart-beta
 
 ### 1-Hour Sustained Load & Concurrency Benchmark (`micronaut-netann`)
 
-A comprehensive **1-hour continuous stress and stability benchmark** was conducted on the RFC 4240 announcement media server application ([`sip-app`](../sip-app/)) to evaluate real-time bidirectional media handling, session concurrency, memory stability, and RTP socket lifecycle management under heavy, continuous call arrival.
+A comprehensive **1-hour continuous stress and stability benchmark** was conducted on the RFC 4240 announcement media server application ([`sip-app`](../demo/sip-app/)) to evaluate real-time bidirectional media handling, session concurrency, memory stability, and RTP socket lifecycle management under heavy, continuous call arrival.
 
 #### Workload Profile
 - **Target Application**: `micronaut-netann` on `127.0.0.1:5060` (UDP/TCP SIP) and dynamic UDP ports `10000..20000` (RTP media)
@@ -161,10 +161,10 @@ xychart-beta
 ```bash
 # 1. Start application:
 # Option A: GraalVM Native Executable
-./sip-app/build/native/nativeCompile/sip-app
+./demo/sip-app/build/native/nativeCompile/sip-app
 
 # Option B: JVM (Zulu JDK 25)
-java -jar sip-app/build/libs/sip-app-0.1.3-all.jar
+java -jar demo/sip-app/build/libs/sip-app-0.1.3-all.jar
 # or via Gradle:
 ./gradlew :sip-app:run
 
@@ -228,7 +228,7 @@ python3 perf/ramp_saturation_benchmark.py --start-calls 500 --ramp-step 10 --ram
 
 ### High-Concurrency Voicemail & VoiceXML Performance (100 Concurrent Calls)
 
-The full interactive VoiceXML Voicemail application ([`MailboxController`](../sip-app/src/main/java/net/pilgrim/mailbox/controller/MailboxController.java)) was benchmarked under instantaneous burst load at **100 concurrent calls** across 10 mailbox owners using Java 25 Virtual Threads and Netty Zero-Copy RTP pipelines.
+The full interactive VoiceXML Voicemail application ([`MailboxController`](../demo/sip-app/src/main/java/net/pilgrim/mailbox/controller/MailboxController.java)) was benchmarked under instantaneous burst load at **100 concurrent calls** across 10 mailbox owners using Java 25 Virtual Threads and Netty Zero-Copy RTP pipelines.
 
 #### Benchmark Execution Metrics
 

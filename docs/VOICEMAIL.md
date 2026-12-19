@@ -9,11 +9,11 @@ A demo/prototype VoiceXML-driven Voicemail and Answering Machine service built w
 
 - **Standards**: [RFC 5552 (SIP Interface to VoiceXML Media Services)](https://datatracker.ietf.org/doc/html/rfc5552), [W3C VoiceXML 2.1](https://www.w3.org/TR/voicexml21/), [RFC 3261](https://datatracker.ietf.org/doc/html/rfc3261), [RFC 3550 (RTP)](https://datatracker.ietf.org/doc/html/rfc3550)
 - **Application Module**: `:sip-app`
-- **Controller**: [`MailboxController`](../sip-app/src/main/java/net/pilgrim/mailbox/controller/MailboxController.java)
-- **Session Coordinator**: [`MailboxSession`](../sip-app/src/main/java/net/pilgrim/mailbox/service/MailboxSession.java)
-- **VoiceXML Document**: [`voicemail_app.vxml`](../sip-app/src/main/resources/vxml/voicemail_app.vxml)
-- **Storage Service**: [`MailboxRecordingService`](../sip-app/src/main/java/net/pilgrim/mailbox/service/MailboxRecordingService.java)
-- **Integration Test Suite**: [`MailboxIntegrationTest`](../sip-app/src/test/java/net/pilgrim/mailbox/MailboxIntegrationTest.java)
+- **Controller**: [`MailboxController`](../demo/sip-app/src/main/java/net/pilgrim/mailbox/controller/MailboxController.java)
+- **Session Coordinator**: [`MailboxSession`](../demo/sip-app/src/main/java/net/pilgrim/mailbox/service/MailboxSession.java)
+- **VoiceXML Document**: [`voicemail_app.vxml`](../demo/sip-app/src/main/resources/vxml/voicemail_app.vxml)
+- **Storage Service**: [`MailboxRecordingService`](../demo/sip-app/src/main/java/net/pilgrim/mailbox/service/MailboxRecordingService.java)
+- **Integration Test Suite**: [`MailboxIntegrationTest`](../demo/sip-app/src/test/java/net/pilgrim/mailbox/MailboxIntegrationTest.java)
 - **Concurrency Benchmark**: 100 concurrent calls executed in 3.80s (100% success rate)
 
 ---
@@ -125,7 +125,7 @@ sequenceDiagram
 
 ## 4. Concurrency Benchmark (100 Concurrent Calls)
 
-The mailbox application was subjected to high-density concurrency verification in [`MailboxIntegrationTest.testHundredConcurrentVoicemailCalls()`](../sip-app/src/test/java/net/pilgrim/mailbox/MailboxIntegrationTest.java#L844-L960):
+The mailbox application was subjected to high-density concurrency verification in [`MailboxIntegrationTest.testHundredConcurrentVoicemailCalls()`](../demo/sip-app/src/test/java/net/pilgrim/mailbox/MailboxIntegrationTest.java#L844-L960):
 
 | Benchmark Metric | Result |
 | :--- | :--- |

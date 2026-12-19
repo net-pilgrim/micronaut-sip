@@ -12,14 +12,14 @@ YAML-driven SIGTRAN (M3UA / SCCP / TCAP / INAP-CAMEL) simulator built on `micron
 
 ```bash
 # Run as an SCP server over native SCTP (replaces Seagull on port 2905)
-java -jar sigtran-sim/build/libs/sigtran-sim-0.1.3-all.jar sigtran-sim/scenarios/scp-connect.yaml
+java -jar demo/sigtran-sim/build/libs/sigtran-sim-0.1.3-all.jar demo/sigtran-sim/scenarios/scp-connect.yaml
 
 # Run as an SSP client with 4 concurrent dialogues for 20 iterations
-java -jar sigtran-sim/build/libs/sigtran-sim-0.1.3-all.jar sigtran-sim/scenarios/ssp-initialdp-client.yaml \
+java -jar demo/sigtran-sim/build/libs/sigtran-sim-0.1.3-all.jar demo/sigtran-sim/scenarios/ssp-initialdp-client.yaml \
   --repeat 20 --concurrency 4
 
 # Override transport/host/port via flags
-java -jar sigtran-sim/build/libs/sigtran-sim-0.1.3-all.jar sigtran-sim/scenarios/scp-play-announcement.yaml \
+java -jar demo/sigtran-sim/build/libs/sigtran-sim-0.1.3-all.jar demo/sigtran-sim/scenarios/scp-play-announcement.yaml \
   --transport tcp --port 2906 --repeat 1
 ```
 

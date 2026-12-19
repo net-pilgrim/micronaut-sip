@@ -130,13 +130,13 @@ def main():
     env.setdefault("SIP_RTP_PORT_RANGE_START", "10000")
     env.setdefault("SIP_RTP_PORT_RANGE_END", "20000")
     if args.target == "native":
-        bin_path = "sip-app/build/native/nativeCompile/sip-app"
+        bin_path = "demo/sip-app/build/native/nativeCompile/sip-app"
         server_cmd = [bin_path]
     else:
         if "JAVA_HOME" in env:
             env["PATH"] = f"{env['JAVA_HOME']}/bin:{env.get('PATH', '')}"
         env.setdefault("JAVA_OPTS", "-Xms1g -Xmx4g")
-        server_cmd = ["sip-app/build/install/sip-app/bin/sip-app"]
+        server_cmd = ["demo/sip-app/build/install/sip-app/bin/sip-app"]
 
     print(f"Starting NetAnn server: {' '.join(server_cmd)}")
     with open(netann_log, "w") as log_out:

@@ -6,11 +6,11 @@ NetAnn is implemented as a set of reactive controllers inside `:sip-app` built o
 
 - **Standard**: [RFC 4240: Basic Network Media Services with SIP](https://datatracker.ietf.org/doc/html/rfc4240)
 - **Application Module**: `:sip-app`
-- **Controller**: [`AnnouncementController`](../sip-app/src/main/java/net/pilgrim/netann/controller/AnnouncementController.java)
-- **Audio Loader**: [`AnnouncementAudioLoader`](../sip-app/src/main/java/net/pilgrim/netann/service/AnnouncementAudioLoader.java)
-- **RTP Streamer**: [`AnnouncementPlayer`](../sip-app/src/main/java/net/pilgrim/netann/service/AnnouncementPlayer.java)
+- **Controller**: [`AnnouncementController`](../demo/sip-app/src/main/java/net/pilgrim/netann/controller/AnnouncementController.java)
+- **Audio Loader**: [`AnnouncementAudioLoader`](../demo/sip-app/src/main/java/net/pilgrim/netann/service/AnnouncementAudioLoader.java)
+- **RTP Streamer**: [`AnnouncementPlayer`](../demo/sip-app/src/main/java/net/pilgrim/netann/service/AnnouncementPlayer.java)
 - **Kubernetes Manifests**: [`k8s/sip-app/`](../k8s/sip-app/)
-- **Integration Test Suite**: [`AnnouncementIntegrationTest`](../sip-app/src/test/java/net/pilgrim/netann/AnnouncementIntegrationTest.java)
+- **Integration Test Suite**: [`AnnouncementIntegrationTest`](../demo/sip-app/src/test/java/net/pilgrim/netann/AnnouncementIntegrationTest.java)
 - **Performance Benchmark**: [1-Hour Sustained Load Benchmark (180,000 calls @ 50 cps, ~100 concurrent streams)](PERFORMANCE.md#1-hour-sustained-load--concurrency-benchmark-micronaut-netann)
 
 ### Key Call Flows Documented
@@ -477,7 +477,7 @@ sequenceDiagram
 
 Binary location:
 ```bash
-./sip-app/build/native/nativeCompile/sip-app
+./demo/sip-app/build/native/nativeCompile/sip-app
 ```
 
 ### Build Native Container
@@ -555,10 +555,10 @@ In addition to RFC 4240 announcement streaming, NetAnn implements the **Dialog S
 ### Architecture & Gating
 
 - **Modular Design**: The VoiceXML 2.0/2.1/3.0 parser, AST, Form Interpretation Algorithm (FIA) runtime, expression evaluator, grammar matcher, audio processor, audio loader, and speech/biometric contracts live in [`:micronaut-vxml`](../micronaut-vxml). VoiceXML 3.0 Data-Flow-Presentation (DFP) state charts compile to and execute on [`:statemachine-core`](../statemachine-core) (`StateMachineSession`).
-- **Decoupled Media Layer**: The interpreter is completely decoupled from transport protocols via [`VxmlMedia`](../micronaut-vxml/src/main/java/net/pilgrim/vxml/media/VxmlMedia.java) (including VoiceXML 3.0 VCR playback controls) and [`VxmlInterpreter`](../micronaut-vxml/src/main/java/net/pilgrim/vxml/runtime/VxmlInterpreter.java). Audio streaming primitives are provided by [`RtpAudioPlayer`](../micronaut-rtp/src/main/java/net/pilgrim/sip/rtp/media/RtpAudioPlayer.java) in `:micronaut-rtp`, and adapted via [`RtpVxmlMedia`](../sip-app/src/main/java/net/pilgrim/netann/vxml/media/RtpVxmlMedia.java) and [`VxmlMediaFactory`](../sip-app/src/main/java/net/pilgrim/netann/vxml/media/VxmlMediaFactory.java) to inject media into the interpreter.
-- **Isolated Controller**: [`VxmlController`](../sip-app/src/main/java/net/pilgrim/netann/controller/VxmlController.java) in `:sip-app` handles all VoiceXML dialog traffic (`sip:dialog@...` and `sip:vxml@...`).
-- **Feature Gating**: Controlled by configuration property `netann.vxml.enabled` (default `true`). When set to `false`, the controller bean is not registered and incoming `sip:dialog@...` requests cleanly fall through to [`VxmlDisabledController`](../sip-app/src/main/java/net/pilgrim/netann/controller/VxmlDisabledController.java) returning `488 Not Acceptable Here` per RFC 4240 §2.
-- **RFC 4240 Stability**: Announcement behavior (`sip:annc@...`) in [`AnnouncementController`](../sip-app/src/main/java/net/pilgrim/netann/controller/AnnouncementController.java) remains completely untouched and isolated.
+- **Decoupled Media Layer**: The interpreter is completely decoupled from transport protocols via [`VxmlMedia`](../micronaut-vxml/src/main/java/net/pilgrim/vxml/media/VxmlMedia.java) (including VoiceXML 3.0 VCR playback controls) and [`VxmlInterpreter`](../micronaut-vxml/src/main/java/net/pilgrim/vxml/runtime/VxmlInterpreter.java). Audio streaming primitives are provided by [`RtpAudioPlayer`](../micronaut-rtp/src/main/java/net/pilgrim/sip/rtp/media/RtpAudioPlayer.java) in `:micronaut-rtp`, and adapted via [`RtpVxmlMedia`](../demo/sip-app/src/main/java/net/pilgrim/netann/vxml/media/RtpVxmlMedia.java) and [`VxmlMediaFactory`](../demo/sip-app/src/main/java/net/pilgrim/netann/vxml/media/VxmlMediaFactory.java) to inject media into the interpreter.
+- **Isolated Controller**: [`VxmlController`](../demo/sip-app/src/main/java/net/pilgrim/netann/controller/VxmlController.java) in `:sip-app` handles all VoiceXML dialog traffic (`sip:dialog@...` and `sip:vxml@...`).
+- **Feature Gating**: Controlled by configuration property `netann.vxml.enabled` (default `true`). When set to `false`, the controller bean is not registered and incoming `sip:dialog@...` requests cleanly fall through to [`VxmlDisabledController`](../demo/sip-app/src/main/java/net/pilgrim/netann/controller/VxmlDisabledController.java) returning `488 Not Acceptable Here` per RFC 4240 §2.
+- **RFC 4240 Stability**: Announcement behavior (`sip:annc@...`) in [`AnnouncementController`](../demo/sip-app/src/main/java/net/pilgrim/netann/controller/AnnouncementController.java) remains completely untouched and isolated.
 - **Abstract Speech & Biometrics Layer**: Abstract [`TtsClient`](../micronaut-vxml/src/main/java/net/pilgrim/vxml/speech/TtsClient.java), [`AsrClient`](../micronaut-vxml/src/main/java/net/pilgrim/vxml/speech/AsrClient.java), and [`SpeakerVerificationClient`](../micronaut-vxml/src/main/java/net/pilgrim/vxml/speech/SpeakerVerificationClient.java) decouple the interpreter from specific speech/biometric backends.
 
 ### Supported VoiceXML 2.0, 2.1 & 3.0 Elements

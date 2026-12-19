@@ -2,11 +2,11 @@
 
 ### Modular SIP Controllers (`sip-app`)
 
-In `sip-app`, distinct call flows are cleanly separated into dedicated, single-responsibility controllers extending [`BaseSipController`](../sip-app/src/main/java/net/pilgrim/controller/BaseSipController.java):
+In `sip-app`, distinct call flows are cleanly separated into dedicated, single-responsibility controllers extending [`BaseSipController`](../demo/sip-app/src/main/java/net/pilgrim/controller/BaseSipController.java):
 
 ### 1. Two-Party Conversational Setup (`CallController`)
 
-In [`sip-app/src/main/java/net/pilgrim/controller/CallController.java`](../sip-app/src/main/java/net/pilgrim/controller/CallController.java):
+In [`demo/sip-app/src/main/java/net/pilgrim/controller/CallController.java`](../demo/sip-app/src/main/java/net/pilgrim/controller/CallController.java):
 
 ```java
 @SipController
@@ -121,7 +121,7 @@ public class CallController extends BaseSipController {
 
 ### 2. Early-Media & In-Band Ringback Controller (`EarlyMediaController`)
 
-In [`sip-app/src/main/java/net/pilgrim/controller/EarlyMediaController.java`](../sip-app/src/main/java/net/pilgrim/controller/EarlyMediaController.java):
+In [`demo/sip-app/src/main/java/net/pilgrim/controller/EarlyMediaController.java`](../demo/sip-app/src/main/java/net/pilgrim/controller/EarlyMediaController.java):
 
 ```java
 @SipController
@@ -155,7 +155,7 @@ public class EarlyMediaController extends BaseSipController {
 
 ### 3. Registration Controller (`RegistrationController`)
 
-In [`sip-app/src/main/java/net/pilgrim/controller/RegistrationController.java`](../sip-app/src/main/java/net/pilgrim/controller/RegistrationController.java):
+In [`demo/sip-app/src/main/java/net/pilgrim/controller/RegistrationController.java`](../demo/sip-app/src/main/java/net/pilgrim/controller/RegistrationController.java):
 
 ```java
 @SipController
@@ -182,7 +182,7 @@ public class RegistrationController extends BaseSipController {
 
 ### 4. Messaging & DTMF Relay Controller (`DtmfController`)
 
-In [`sip-app/src/main/java/net/pilgrim/controller/DtmfController.java`](../sip-app/src/main/java/net/pilgrim/controller/DtmfController.java):
+In [`demo/sip-app/src/main/java/net/pilgrim/controller/DtmfController.java`](../demo/sip-app/src/main/java/net/pilgrim/controller/DtmfController.java):
 
 ```java
 @SipController
@@ -227,7 +227,7 @@ public class DtmfController extends BaseSipController {
 
 ## Example RFC 4240 NetAnn Announcement Controller (`sip-app`)
 
-In [`sip-app/src/main/java/net/pilgrim/netann/controller/AnnouncementController.java`](../sip-app/src/main/java/net/pilgrim/netann/controller/AnnouncementController.java):
+In [`demo/sip-app/src/main/java/net/pilgrim/netann/controller/AnnouncementController.java`](../demo/sip-app/src/main/java/net/pilgrim/netann/controller/AnnouncementController.java):
 
 ```java
 @SipController

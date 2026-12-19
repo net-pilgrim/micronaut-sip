@@ -162,17 +162,17 @@ Measured mean call latency was approximately 52 ms for both builds when run with
 
 18. **Unified SIP Application Module (`sip-app`)**:
     - Complete standalone SIP server application unifying all media and signaling controllers under a modular `@SipController` architecture:
-      - [`CallController`](sip-app/src/main/java/net/pilgrim/controller/CallController.java): Two-party conversational setup, confirmation, teardown, cancellation, reliable PRACK, and capability discovery.
-      - [`EarlyMediaController`](sip-app/src/main/java/net/pilgrim/controller/EarlyMediaController.java): RFC 3960 early-media ringback audio streaming during provisional 183 Session Progress.
-      - [`AnnouncementController`](sip-app/src/main/java/net/pilgrim/netann/controller/AnnouncementController.java): RFC 4240 NetAnn announcement media server (`sip:annc@...`, `sip:conf@...`), Request-URI audio parameters, 20ms RTP streaming, and automatic dialog completion.
-      - [`VxmlController`](sip-app/src/main/java/net/pilgrim/netann/controller/VxmlController.java): RFC 4240 §4 Dialog Service & RFC 5552 VoiceXML media server interface (`sip:dialog@...`, `sip:vxml@...`).
-      - [`VxmlDisabledController`](sip-app/src/main/java/net/pilgrim/netann/controller/VxmlDisabledController.java): RFC 4240 §2 fallback returning 488 when VoiceXML dialogs are disabled.
-      - [`MailboxController`](sip-app/src/main/java/net/pilgrim/mailbox/controller/MailboxController.java): RFC 5552 answering machine and voicemail service (`sip:mailbox@...`, `sip:<owner>+mailbox@...`, `sip:manage@...`, `sip:portal@...`) persisting recordings into Object Storage.
-      - [`SlowCallController`](sip-app/src/main/java/net/pilgrim/controller/SlowCallController.java): High-latency callee scenarios verifying non-blocking auto 100 Trying emission.
-      - [`RegistrationController`](sip-app/src/main/java/net/pilgrim/controller/RegistrationController.java): RFC 3261 Section 10 SIP endpoint registrations.
-      - [`DtmfController`](sip-app/src/main/java/net/pilgrim/controller/DtmfController.java): RFC 3428 instant MESSAGE and RFC 2976 / RFC 6086 INFO DTMF relay signaling.
-      - [`SignallingGatewayController`](sip-app/src/main/java/net/pilgrim/sgw/controller/SignallingGatewayController.java) *(prototype/experimental)*: Telecom Signalling Gateway (SGW) supporting both TCAP over SIP (`sip:sgw@...`, `sip:tcap@...`) and RFC 4666 M3UA (SS7 SIGTRAN). Supports external SCP interworking with the Seagull simulator (`ghcr.io/net-pilgrim/seagull:sha-32b08b9`), voice call interworking driven by SCP `PlayAnnouncement` instructions (`sip:scp-call@...`), and ITU-T Q.773 / Q.713 ASN.1 BER encoding for CAMEL/INAP operations (`InitialDP`, `Connect`, `ApplyCharging`, `PlayAnnouncement`, `PromptAndCollectUserInformation`, `ReleaseCall`).
-      - [`BaseSipController`](sip-app/src/main/java/net/pilgrim/controller/BaseSipController.java): Shared base class managing transport, advertised IP, and Contact URI construction.
+      - [`CallController`](demo/sip-app/src/main/java/net/pilgrim/controller/CallController.java): Two-party conversational setup, confirmation, teardown, cancellation, reliable PRACK, and capability discovery.
+      - [`EarlyMediaController`](demo/sip-app/src/main/java/net/pilgrim/controller/EarlyMediaController.java): RFC 3960 early-media ringback audio streaming during provisional 183 Session Progress.
+      - [`AnnouncementController`](demo/sip-app/src/main/java/net/pilgrim/netann/controller/AnnouncementController.java): RFC 4240 NetAnn announcement media server (`sip:annc@...`, `sip:conf@...`), Request-URI audio parameters, 20ms RTP streaming, and automatic dialog completion.
+      - [`VxmlController`](demo/sip-app/src/main/java/net/pilgrim/netann/controller/VxmlController.java): RFC 4240 §4 Dialog Service & RFC 5552 VoiceXML media server interface (`sip:dialog@...`, `sip:vxml@...`).
+      - [`VxmlDisabledController`](demo/sip-app/src/main/java/net/pilgrim/netann/controller/VxmlDisabledController.java): RFC 4240 §2 fallback returning 488 when VoiceXML dialogs are disabled.
+      - [`MailboxController`](demo/sip-app/src/main/java/net/pilgrim/mailbox/controller/MailboxController.java): RFC 5552 answering machine and voicemail service (`sip:mailbox@...`, `sip:<owner>+mailbox@...`, `sip:manage@...`, `sip:portal@...`) persisting recordings into Object Storage.
+      - [`SlowCallController`](demo/sip-app/src/main/java/net/pilgrim/controller/SlowCallController.java): High-latency callee scenarios verifying non-blocking auto 100 Trying emission.
+      - [`RegistrationController`](demo/sip-app/src/main/java/net/pilgrim/controller/RegistrationController.java): RFC 3261 Section 10 SIP endpoint registrations.
+      - [`DtmfController`](demo/sip-app/src/main/java/net/pilgrim/controller/DtmfController.java): RFC 3428 instant MESSAGE and RFC 2976 / RFC 6086 INFO DTMF relay signaling.
+      - [`SignallingGatewayController`](demo/sip-app/src/main/java/net/pilgrim/sgw/controller/SignallingGatewayController.java) *(prototype/experimental)*: Telecom Signalling Gateway (SGW) supporting both TCAP over SIP (`sip:sgw@...`, `sip:tcap@...`) and RFC 4666 M3UA (SS7 SIGTRAN). Supports external SCP interworking with the Seagull simulator (`ghcr.io/net-pilgrim/seagull:sha-32b08b9`), voice call interworking driven by SCP `PlayAnnouncement` instructions (`sip:scp-call@...`), and ITU-T Q.773 / Q.713 ASN.1 BER encoding for CAMEL/INAP operations (`InitialDP`, `Connect`, `ApplyCharging`, `PlayAnnouncement`, `PromptAndCollectUserInformation`, `ReleaseCall`).
+      - [`BaseSipController`](demo/sip-app/src/main/java/net/pilgrim/controller/BaseSipController.java): Shared base class managing transport, advertised IP, and Contact URI construction.
 
 19. **Event-Driven Non-Blocking Architecture, Java Virtual Threads & Zero-Copy Pipeline**:
     - **Never Block the Event Loop**: Strictly eliminates thread-blocking operations (`latch.await()`, `.block()`, `Thread.sleep()`) from reactive session lifecycles.
@@ -181,11 +181,11 @@ Measured mean call latency was approximately 52 ms for both builds when run with
     - **Zero-Copy Netty Data Structures**:
       - Direct `ByteBuf` encoding via [`SipEncoder.encode(SipMessage, ByteBuf)`](micronaut-sip/src/main/java/net/pilgrim/sip/parser/SipEncoder.java) and zero-copy slicing in [`SipStreamFrameDecoder`](micronaut-sip/src/main/java/net/pilgrim/sip/transport/SipStreamFrameDecoder.java) and [`SipParser`](micronaut-sip/src/main/java/net/pilgrim/sip/parser/SipParser.java).
       - Non-cloning [`RtpPacket`](micronaut-rtp/src/main/java/net/pilgrim/sip/rtp/RtpPacket.java) payloads and direct Netty [`RtpDatagramCodec`](micronaut-rtp/src/main/java/net/pilgrim/sip/rtp/transport/RtpDatagramCodec.java) serialization.
-      - Per-session reusable 320-byte audio frame buffers in [`RtpAudioPlayer`](micronaut-rtp/src/main/java/net/pilgrim/sip/rtp/media/RtpAudioPlayer.java) and [`AnnouncementPlayer`](sip-app/src/main/java/net/pilgrim/netann/service/AnnouncementPlayer.java) avoiding 50 allocations/sec per stream.
+      - Per-session reusable 320-byte audio frame buffers in [`RtpAudioPlayer`](micronaut-rtp/src/main/java/net/pilgrim/sip/rtp/media/RtpAudioPlayer.java) and [`AnnouncementPlayer`](demo/sip-app/src/main/java/net/pilgrim/netann/service/AnnouncementPlayer.java) avoiding 50 allocations/sec per stream.
       - NIO gathering writes (`FileChannel.write(new ByteBuffer[]{header, pcm})`) in [`AudioRecording.saveWav()`](micronaut-rtp/src/main/java/net/pilgrim/sip/rtp/media/AudioRecording.java) for zero-copy disk writes.
 
 20. **VoiceXML-Driven Voicemail & Answering Machine Service (RFC 5552, Demo / Experimental)**:
-    - VoiceXML-driven Voicemail and Answering Machine service ([`MailboxController`](sip-app/src/main/java/net/pilgrim/mailbox/controller/MailboxController.java)) driven by [`voicemail_app.vxml`](sip-app/src/main/resources/vxml/voicemail_app.vxml) and Object Storage.
+    - VoiceXML-driven Voicemail and Answering Machine service ([`MailboxController`](demo/sip-app/src/main/java/net/pilgrim/mailbox/controller/MailboxController.java)) driven by [`voicemail_app.vxml`](demo/sip-app/src/main/resources/vxml/voicemail_app.vxml) and Object Storage.
     - Personalized greeting recording and playback (`prov://<owner>/greeting.wav`) with automatic fallback to system prompts.
     - Caller voicemail deposit with DTMF termination (`#` save, `*` cancel, or caller hangup/BYE) and multi-tenant persistence (`<owner>/<caller>/<timestamp>.wav`).
     - Prototype owner management menu (greeting recording/reset and basic inbox navigation; PIN authentication and full inbox playback/deletion are not yet implemented).
@@ -216,7 +216,7 @@ See [k8s/README.md](k8s/README.md) for production Kubernetes manifests (`k8s/`) 
 
 ## Configuration
 
-Default development configuration in [`sip-app/src/main/resources/application.properties`](sip-app/src/main/resources/application.properties):
+Default development configuration in [`demo/sip-app/src/main/resources/application.properties`](demo/sip-app/src/main/resources/application.properties):
 
 ```properties
 micronaut.application.name=sip-app
@@ -303,7 +303,7 @@ docker run --rm -u "$(id -u):$(id -g)" \
 
 ### Run Native Executable
 ```bash
-./sip-app/build/native/nativeCompile/sip-app
+./demo/sip-app/build/native/nativeCompile/sip-app
 ```
 
 ### Publish Libraries to Maven Local
