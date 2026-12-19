@@ -123,7 +123,12 @@ public final class DtmfSignal implements Serializable {
             return Optional.empty();
         }
 
-        String ct = contentType != null ? contentType.toLowerCase(Locale.ROOT) : "";
+        String ct = contentType != null ? contentType.toLowerCase(Locale.ROOT).trim() : "";
+        boolean isDtmfCt = ct.contains("application/dtmf-relay") || ct.contains("application/dtmf");
+        if (!ct.isEmpty() && !isDtmfCt && !ct.startsWith("text/plain")) {
+            return Optional.empty();
+        }
+
         String trimmed = body.trim();
 
         // 1. If key-value formatted (e.g. Signal=5)
@@ -140,17 +145,17 @@ public final class DtmfSignal implements Serializable {
             if (sepIdx != -1) {
                 String key = line.substring(0, sepIdx).trim().toLowerCase(Locale.ROOT);
                 String val = line.substring(sepIdx + 1).trim();
-                if (key.equals("signal") || key.equals("s")) {
-                    if (!val.isEmpty() && isValidDigit(val.charAt(0))) {
+                if (key.equals("signal") || (isDtmfCt && key.equals("s"))) {
+                    if (val.length() == 1 && isValidDigit(val.charAt(0))) {
                         foundSignal = val.charAt(0);
                         hasKeyValue = true;
                     }
-                } else if (key.equals("duration") || key.equals("d")) {
+                } else if (key.equals("duration") || (isDtmfCt && key.equals("d"))) {
                     try {
                         foundDuration = Integer.parseInt(val);
                         hasKeyValue = true;
                     } catch (NumberFormatException ignored) {}
-                } else if (key.equals("volume") || key.equals("v")) {
+                } else if (key.equals("volume") || (isDtmfCt && key.equals("v"))) {
                     try {
                         foundVolume = Integer.parseInt(val);
                         hasKeyValue = true;

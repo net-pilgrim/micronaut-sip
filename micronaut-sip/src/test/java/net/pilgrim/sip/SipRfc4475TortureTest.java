@@ -87,7 +87,12 @@ class SipRfc4475TortureTest {
                 
                 """.replace("\n", "\r\n");
 
-        assertThrows(Exception.class, () -> parser.parse(raw));
+        SipMessage parsed = parser.parse(raw);
+        assertTrue(parsed.isRequest());
+        SipRequest req = (SipRequest) parsed;
+        assertNull(req.getMethod());
+        assertEquals("NEWMETHOD", req.getCustomMethod());
+        assertEquals("NEWMETHOD", req.getMethodName());
     }
 
     @Test

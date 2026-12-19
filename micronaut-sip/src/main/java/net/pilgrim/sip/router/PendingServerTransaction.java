@@ -25,7 +25,7 @@ public class PendingServerTransaction {
     private volatile SipResponse lastProvisionalResponse;
 
     public PendingServerTransaction(String transactionKey, SipRequest request, Consumer<SipResponse> originalSender) {
-        this.transactionKey = transactionKey;
+        this.transactionKey = transactionKey != null ? transactionKey.trim().toLowerCase(java.util.Locale.ROOT) : null;
         this.request = request;
         this.originalSender = originalSender;
     }

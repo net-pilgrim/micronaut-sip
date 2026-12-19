@@ -126,7 +126,7 @@ public class SipDispatcher implements ExecutableMethodProcessor<SipController> {
 
         long startNanos = System.nanoTime();
         String transportName = request.getTransport() != null ? request.getTransport().name().toLowerCase(Locale.ROOT) : "udp";
-        String methodName = request.getMethod() != null ? request.getMethod().name() : "UNKNOWN";
+        String methodName = request.getMethodName();
         metrics.requestReceived(methodName, transportName);
 
         Consumer<SipResponse> instrumentedSender = wrapSenderWithMetrics(responseSender, methodName, transportName, startNanos);
@@ -565,6 +565,12 @@ public class SipDispatcher implements ExecutableMethodProcessor<SipController> {
         }
 
         String allowedMethods = routeRegistry.getAllowedMethods();
+        if (request.getMethod() == null) {
+            LOG.info("Unsupported extension method {} for URI: {}", request.getMethodName(), request.getUri());
+            metrics.requestRejected("not_implemented");
+            responseSender.accept(SipResponse.notImplemented(request, allowedMethods));
+            return;
+        }
         if (request.getMethod() == SipMethod.OPTIONS) {
             SipResponse ok = SipResponse.ok(request);
             ok.getHeaders().set(SipHeaders.ALLOW, allowedMethods);

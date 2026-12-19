@@ -40,6 +40,17 @@ final class SipRequestValidator {
      *         for invalid {@code ACK}, returns an empty response signal via {@link ValidationResult})
      */
     ValidationResult validate(SipRequest request) {
+        if (request.getSipVersion() != null
+                && !net.pilgrim.sip.model.SipMessage.SIP_VERSION_2_0.equalsIgnoreCase(request.getSipVersion())) {
+            LOG.warn("Rejecting SIP request with unsupported version '{}': {} (Call-ID: {})",
+                    request.getSipVersion(), request.getMethodName(), request.getCallId());
+            metrics.requestRejected("version_not_supported");
+            SipResponse err = request.getMethod() != SipMethod.ACK
+                    ? SipResponse.versionNotSupported(request)
+                    : null;
+            return ValidationResult.rejected(err);
+        }
+
         if (isBlank(request.getTo())
                 || isBlank(request.getFrom())
                 || isBlank(request.getCallId())

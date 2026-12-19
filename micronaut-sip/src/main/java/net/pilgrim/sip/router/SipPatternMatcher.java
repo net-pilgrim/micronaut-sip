@@ -132,11 +132,7 @@ public final class SipPatternMatcher implements Comparable<SipPatternMatcher> {
         String fullUri = (uri != null) ? uri.toString() : "";
 
         if (isExact) {
-            // Exact match on username or URI substring/prefix
-            if (user.equalsIgnoreCase(rawPattern)
-                    || fullUri.equalsIgnoreCase(rawPattern)
-                    || user.toLowerCase(Locale.ROOT).startsWith(rawPattern.toLowerCase(Locale.ROOT))
-                    || fullUri.toLowerCase(Locale.ROOT).contains(rawPattern.toLowerCase(Locale.ROOT))) {
+            if (matchesLiteral(user, fullUri, rawPattern)) {
                 return Optional.of(Collections.emptyMap());
             }
             return Optional.empty();
@@ -157,6 +153,29 @@ public final class SipPatternMatcher implements Comparable<SipPatternMatcher> {
         }
 
         return Optional.empty();
+    }
+
+    private static boolean matchesLiteral(String user, String fullUri, String pattern) {
+        if (user.equalsIgnoreCase(pattern) || fullUri.equalsIgnoreCase(pattern)) {
+            return true;
+        }
+        if (user.isEmpty()) {
+            return false;
+        }
+        String userLower = user.toLowerCase(Locale.ROOT);
+        String patLower = pattern.toLowerCase(Locale.ROOT);
+        char last = patLower.charAt(patLower.length() - 1);
+        if ((last == '-' || last == '_' || last == '/' || last == '=') && userLower.startsWith(patLower)) {
+            return true;
+        }
+        if (userLower.startsWith(patLower) && userLower.length() > patLower.length()) {
+            char next = userLower.charAt(patLower.length());
+            if (next == '=' || next == '-' || next == '/' || next == '_' || next == '+') {
+                return true;
+            }
+        }
+        // Support user+service subaddressing (e.g. alice+greeting -> @OnInvite("greeting")) without matching host
+        return userLower.endsWith("+" + patLower);
     }
 
     private Map<String, String> extractVariables(Matcher matcher) {

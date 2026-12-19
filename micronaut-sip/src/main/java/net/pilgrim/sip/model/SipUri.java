@@ -44,7 +44,9 @@ public class SipUri {
         if (start != -1 && end != -1) {
             return parse(s.substring(start + 1, end).trim());
         }
-        int semi = s.indexOf(';');
+        // Only strip header parameters after '@' so userinfo parameters (e.g. ;phone-context=) are preserved
+        int atIdx = s.indexOf('@');
+        int semi = s.indexOf(';', atIdx != -1 ? atIdx + 1 : 0);
         if (semi != -1) {
             return parse(s.substring(0, semi).trim());
         }
@@ -67,18 +69,19 @@ public class SipUri {
             throw new IllegalArgumentException("Invalid SIP URI (missing scheme): " + rawUri);
         }
         uri.scheme = s.substring(0, schemeColon).toLowerCase(Locale.ROOT);
-        if (!"sip".equals(uri.scheme) && !"sips".equals(uri.scheme)) {
+        if (!"sip".equals(uri.scheme) && !"sips".equals(uri.scheme) && !"tel".equals(uri.scheme)) {
             throw new IllegalArgumentException("Unsupported scheme in SIP URI: " + uri.scheme);
         }
 
         String remainder = s.substring(schemeColon + 1);
 
-        // Check for headers (?)
+        // 1. Strip URI headers (?)
         int qIdx = remainder.indexOf('?');
         if (qIdx != -1) {
             String headerPart = remainder.substring(qIdx + 1);
             remainder = remainder.substring(0, qIdx);
             for (String h : headerPart.split("&")) {
+                if (h.isEmpty()) continue;
                 int eq = h.indexOf('=');
                 if (eq != -1) {
                     uri.headers.put(h.substring(0, eq), h.substring(eq + 1));
@@ -88,27 +91,29 @@ public class SipUri {
             }
         }
 
-        // Check for parameters (;)
-        int semiIdx = remainder.indexOf(';');
-        if (semiIdx != -1) {
-            String paramPart = remainder.substring(semiIdx + 1);
-            remainder = remainder.substring(0, semiIdx);
-            for (String p : paramPart.split(";")) {
-                int eq = p.indexOf('=');
-                if (eq != -1) {
-                    uri.parameters.put(p.substring(0, eq).trim(), p.substring(eq + 1).trim());
-                } else {
-                    uri.parameters.put(p.trim(), "");
-                }
+        // RFC 3966 tel: URI (no hostport)
+        if ("tel".equals(uri.scheme)) {
+            int semiIdx = remainder.indexOf(';');
+            String subscriber;
+            if (semiIdx != -1) {
+                subscriber = remainder.substring(0, semiIdx).trim();
+                parseParameters(remainder.substring(semiIdx + 1), uri.parameters);
+            } else {
+                subscriber = remainder.trim();
             }
+            if (subscriber.isEmpty()) {
+                throw new IllegalArgumentException("Invalid tel URI (empty subscriber): " + rawUri);
+            }
+            uri.user = subscriber;
+            return uri;
         }
 
-        // Now remainder is [userinfo@]hostport
+        // 2. Split [userinfo@]hostport[;parameters] BEFORE searching for ';' so user params (;phone-context=...) stay in userinfo
         int atIdx = remainder.indexOf('@');
-        String hostPort;
+        String hostAndParams;
         if (atIdx != -1) {
             String userInfo = remainder.substring(0, atIdx);
-            hostPort = remainder.substring(atIdx + 1);
+            hostAndParams = remainder.substring(atIdx + 1);
             int colonUser = userInfo.indexOf(':');
             if (colonUser != -1) {
                 uri.user = userInfo.substring(0, colonUser);
@@ -117,31 +122,85 @@ public class SipUri {
                 uri.user = userInfo;
             }
         } else {
-            hostPort = remainder;
+            hostAndParams = remainder;
         }
 
-        // hostport can be host or host:port or [ipv6]:port
+        // 3. Extract URI parameters (;) from hostport section only
+        int semiIdx = hostAndParams.indexOf(';');
+        String hostPort;
+        if (semiIdx != -1) {
+            hostPort = hostAndParams.substring(0, semiIdx).trim();
+            parseParameters(hostAndParams.substring(semiIdx + 1), uri.parameters);
+        } else {
+            hostPort = hostAndParams.trim();
+        }
+
+        // 4. Parse and validate hostport: host | host:port | [ipv6] | [ipv6]:port
+        if (hostPort.isEmpty()) {
+            throw new IllegalArgumentException("Invalid SIP URI (empty host): " + rawUri);
+        }
         if (hostPort.startsWith("[")) {
             int closeBracket = hostPort.indexOf(']');
-            if (closeBracket != -1) {
-                uri.host = hostPort.substring(1, closeBracket);
-                if (hostPort.length() > closeBracket + 1 && hostPort.charAt(closeBracket + 1) == ':') {
-                    uri.port = Integer.parseInt(hostPort.substring(closeBracket + 2));
+            if (closeBracket == -1) {
+                throw new IllegalArgumentException("Invalid SIP URI (unclosed IPv6 literal): " + rawUri);
+            }
+            uri.host = hostPort.substring(1, closeBracket).trim();
+            if (uri.host.isEmpty()) {
+                throw new IllegalArgumentException("Invalid SIP URI (empty IPv6 host): " + rawUri);
+            }
+            if (hostPort.length() > closeBracket + 1) {
+                if (hostPort.charAt(closeBracket + 1) != ':') {
+                    throw new IllegalArgumentException("Invalid SIP URI hostport: " + rawUri);
                 }
-            } else {
-                uri.host = hostPort;
+                uri.port = parseValidatedPort(hostPort.substring(closeBracket + 2), rawUri);
             }
         } else {
             int colonHost = hostPort.indexOf(':');
             if (colonHost != -1) {
-                uri.host = hostPort.substring(0, colonHost);
-                uri.port = Integer.parseInt(hostPort.substring(colonHost + 1));
+                if (hostPort.indexOf(':', colonHost + 1) != -1) {
+                    throw new IllegalArgumentException("Invalid SIP URI (unbracketed IPv6 or extra colon): " + rawUri);
+                }
+                uri.host = hostPort.substring(0, colonHost).trim();
+                uri.port = parseValidatedPort(hostPort.substring(colonHost + 1), rawUri);
             } else {
                 uri.host = hostPort;
             }
         }
 
+        if (uri.host == null || uri.host.isEmpty()) {
+            throw new IllegalArgumentException("Invalid SIP URI (empty host): " + rawUri);
+        }
+
         return uri;
+    }
+
+    private static void parseParameters(String paramPart, Map<String, String> target) {
+        for (String p : paramPart.split(";")) {
+            String trimmed = p.trim();
+            if (trimmed.isEmpty()) continue;
+            int eq = trimmed.indexOf('=');
+            if (eq != -1) {
+                target.put(trimmed.substring(0, eq).trim(), trimmed.substring(eq + 1).trim());
+            } else {
+                target.put(trimmed, "");
+            }
+        }
+    }
+
+    private static int parseValidatedPort(String portStr, String rawUri) {
+        String trimmed = portStr.trim();
+        if (trimmed.isEmpty()) {
+            throw new IllegalArgumentException("Invalid SIP URI (empty port): " + rawUri);
+        }
+        try {
+            int p = Integer.parseInt(trimmed);
+            if (p < 1 || p > 65535) {
+                throw new IllegalArgumentException("Invalid SIP URI port (must be 1..65535): " + rawUri);
+            }
+            return p;
+        } catch (NumberFormatException e) {
+            throw new IllegalArgumentException("Invalid SIP URI port: " + rawUri, e);
+        }
     }
 
     public String getScheme() { return scheme; }
@@ -169,20 +228,26 @@ public class SipUri {
     public String toString() {
         StringBuilder sb = new StringBuilder();
         sb.append(scheme).append(":");
-        if (user != null && !user.isEmpty()) {
-            sb.append(user);
-            if (password != null) {
-                sb.append(":").append(password);
+        if ("tel".equals(scheme)) {
+            if (user != null) {
+                sb.append(user);
             }
-            sb.append("@");
-        }
-        if (host != null && host.contains(":") && !host.startsWith("[")) {
-            sb.append("[").append(host).append("]");
         } else {
-            sb.append(host != null ? host : "localhost");
-        }
-        if (port > 0) {
-            sb.append(":").append(port);
+            if (user != null && !user.isEmpty()) {
+                sb.append(user);
+                if (password != null) {
+                    sb.append(":").append(password);
+                }
+                sb.append("@");
+            }
+            if (host != null && host.contains(":") && !host.startsWith("[")) {
+                sb.append("[").append(host).append("]");
+            } else {
+                sb.append(host != null ? host : "localhost");
+            }
+            if (port > 0) {
+                sb.append(":").append(port);
+            }
         }
         for (Map.Entry<String, String> entry : parameters.entrySet()) {
             sb.append(";").append(entry.getKey());

@@ -65,7 +65,7 @@ class SipTransactionManager {
     public String resolveTransactionKey(SipRequest request) {
         String branch = request.getBranch();
         if (branch != null && !branch.trim().isEmpty()) {
-            return branch.trim();
+            return branch.trim().toLowerCase(java.util.Locale.ROOT);
         }
         return request.getCallId() + ":" + request.getCSeqNumber();
     }
@@ -74,7 +74,7 @@ class SipTransactionManager {
         String branch = request.getBranch();
         String method = request.getMethod() != null ? request.getMethod().name() : request.getMethodName();
         if (branch != null && !branch.trim().isEmpty()) {
-            return branch.trim() + ":" + method;
+            return branch.trim().toLowerCase(java.util.Locale.ROOT) + ":" + method;
         }
         return request.getCallId() + ":" + request.getCSeqNumber() + ":" + method;
     }

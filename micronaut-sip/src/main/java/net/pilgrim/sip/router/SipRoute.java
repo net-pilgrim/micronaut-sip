@@ -57,7 +57,7 @@ public class SipRoute implements Comparable<SipRoute> {
 
     public boolean matches(SipRequest request) {
         if (customMethod != null && !customMethod.isEmpty()) {
-            if (!customMethod.equalsIgnoreCase(request.getMethod().name())) {
+            if (!customMethod.equalsIgnoreCase(request.getMethodName())) {
                 return false;
             }
         } else if (method != null) {
@@ -146,7 +146,7 @@ public class SipRoute implements Comparable<SipRoute> {
                 } else if (InetSocketAddress.class.isAssignableFrom(paramType)) {
                     args[i] = request.getRemoteAddress();
                 } else if (SipSession.class.isAssignableFrom(paramType)) {
-                    args[i] = sessionManager.getOrCreateSession(request.getCallId(), request.getRemoteAddress());
+                    args[i] = sessionManager.getOrCreateSession(request);
                 } else if (arg.isAnnotationPresent(SipHeader.class)) {
                     AnnotationValue<SipHeader> headerAnn = arg.getAnnotation(SipHeader.class);
                     String headerName = headerAnn != null ? headerAnn.stringValue().orElse("") : "";
@@ -173,14 +173,15 @@ public class SipRoute implements Comparable<SipRoute> {
                     }
                 } else if (arg.isAnnotationPresent(SipBody.class)) {
                     AnnotationValue<SipBody> bodyAnn = arg.getAnnotation(SipBody.class);
+                    boolean required = bodyAnn != null && bodyAnn.booleanValue("required").orElse(false);
+                    byte[] rawBody = request.getBody();
+                    if ((rawBody == null || rawBody.length == 0) && required) {
+                        throw new IllegalArgumentException("Missing required SIP body");
+                    }
                     if (byte[].class.isAssignableFrom(paramType)) {
-                        args[i] = request.getBody();
+                        args[i] = rawBody;
                     } else {
                         args[i] = request.getBodyAsString();
-                    }
-                    boolean required = bodyAnn != null ? bodyAnn.booleanValue("required").orElse(false) : false;
-                    if (args[i] == null && required) {
-                        throw new IllegalArgumentException("Missing required SIP body");
                     }
                 } else if (arg.isAnnotationPresent(SipDtmf.class)) {
                     AnnotationValue<SipDtmf> dtmfAnn = arg.getAnnotation(SipDtmf.class);
@@ -268,7 +269,7 @@ public class SipRoute implements Comparable<SipRoute> {
                 } else if (InetSocketAddress.class.isAssignableFrom(paramType)) {
                     args[i] = request.getRemoteAddress();
                 } else if (SipSession.class.isAssignableFrom(paramType)) {
-                    args[i] = sessionManager.getOrCreateSession(request.getCallId(), request.getRemoteAddress());
+                    args[i] = sessionManager.getOrCreateSession(request);
                 } else if (param.isAnnotationPresent(SipHeader.class)) {
                     SipHeader headerAnn = param.getAnnotation(SipHeader.class);
                     String headerName = headerAnn.value().isEmpty() ? param.getName() : headerAnn.value();
@@ -288,13 +289,14 @@ public class SipRoute implements Comparable<SipRoute> {
                     }
                 } else if (param.isAnnotationPresent(SipBody.class)) {
                     SipBody bodyAnn = param.getAnnotation(SipBody.class);
+                    byte[] rawBody = request.getBody();
+                    if ((rawBody == null || rawBody.length == 0) && bodyAnn.required()) {
+                        throw new IllegalArgumentException("Missing required SIP body");
+                    }
                     if (byte[].class.isAssignableFrom(paramType)) {
-                        args[i] = request.getBody();
+                        args[i] = rawBody;
                     } else {
                         args[i] = request.getBodyAsString();
-                    }
-                    if (args[i] == null && bodyAnn.required()) {
-                        throw new IllegalArgumentException("Missing required SIP body");
                     }
                 } else if (param.isAnnotationPresent(SipDtmf.class)) {
                     SipDtmf dtmfAnn = param.getAnnotation(SipDtmf.class);

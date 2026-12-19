@@ -40,6 +40,8 @@ public class SipServerConfiguration {
     private int maxMessageSizeBytes = 65536; // 64 KB default
     private int maxHeaderCount = 100;
     private int maxHeaderSizeBytes = 8192; // 8 KB default
+    private int streamIdleTimeoutSeconds = 120; // RFC 5626 / Slowloris guard (0 disables)
+    private int maxStreamConnections = 1000; // Concurrent TCP/TLS connection cap (0 disables)
 
     // Rate Limiting & Anti-Flood Protection
     private boolean rateLimitEnabled = false;
@@ -397,6 +399,32 @@ public class SipServerConfiguration {
 
     public void setMaxHeaderSizeBytes(int maxHeaderSizeBytes) {
         this.maxHeaderSizeBytes = maxHeaderSizeBytes;
+    }
+
+    public int getStreamIdleTimeoutSeconds() {
+        return streamIdleTimeoutSeconds;
+    }
+
+    public void setStreamIdleTimeoutSeconds(int streamIdleTimeoutSeconds) {
+        this.streamIdleTimeoutSeconds = streamIdleTimeoutSeconds;
+    }
+
+    @Property(name = "sip.server.stream.idle-timeout-seconds")
+    public void setStreamNestedIdleTimeoutSeconds(int streamIdleTimeoutSeconds) {
+        this.streamIdleTimeoutSeconds = streamIdleTimeoutSeconds;
+    }
+
+    public int getMaxStreamConnections() {
+        return maxStreamConnections;
+    }
+
+    public void setMaxStreamConnections(int maxStreamConnections) {
+        this.maxStreamConnections = maxStreamConnections;
+    }
+
+    @Property(name = "sip.server.stream.max-connections")
+    public void setStreamNestedMaxConnections(int maxStreamConnections) {
+        this.maxStreamConnections = maxStreamConnections;
     }
 
     public boolean isAutoCancelEnabled() {

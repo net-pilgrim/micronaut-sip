@@ -160,6 +160,20 @@ public class SipResponse extends SipMessage {
         return request.createResponse(SipStatus.SERVER_INTERNAL_ERROR, reason != null ? reason : "Server Internal Error");
     }
 
+    public static SipResponse notImplemented(SipRequest request, String allowHeader) {
+        SipResponse res = request.createResponse(SipStatus.NOT_IMPLEMENTED);
+        if (allowHeader != null) {
+            res.getHeaders().set(SipHeaders.ALLOW, allowHeader);
+        }
+        return res;
+    }
+
+    public static SipResponse versionNotSupported(SipRequest request) {
+        SipResponse res = request.createResponse(SipStatus.VERSION_NOT_SUPPORTED);
+        res.setSipVersion(SipMessage.SIP_VERSION_2_0);
+        return res;
+    }
+
     public static SipResponse serviceUnavailable(SipRequest request) {
         return serviceUnavailable(request, "Service Unavailable");
     }

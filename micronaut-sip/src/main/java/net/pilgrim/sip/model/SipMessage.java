@@ -144,23 +144,19 @@ public abstract class SipMessage {
 
     /**
      * Checks if this SIP message carries a DTMF signal (RFC 2976 / RFC 6086 / RFC 3428).
+     * Requires an explicit DTMF Content-Type ({@code application/dtmf-relay} or {@code application/dtmf})
+     * or DTMF {@code Info-Package} header so non-DTMF bodies (e.g. SDP {@code s=Audio}) are never misclassified.
      */
     public boolean isDtmf() {
         String ct = getContentType();
-        if (ct != null) {
+        if (ct != null && !ct.isBlank()) {
             String lower = ct.toLowerCase(java.util.Locale.ROOT);
             if (lower.contains("application/dtmf-relay") || lower.contains("application/dtmf")) {
                 return true;
             }
         }
         String infoPkg = headers.get(SipHeaders.INFO_PACKAGE);
-        if (infoPkg != null && infoPkg.toLowerCase(java.util.Locale.ROOT).contains("dtmf")) {
-            return true;
-        }
-        if (body != null && body.length > 0) {
-            return net.pilgrim.sip.dtmf.DtmfSignal.tryParse(getBodyAsString(), ct).isPresent();
-        }
-        return false;
+        return infoPkg != null && infoPkg.toLowerCase(java.util.Locale.ROOT).contains("dtmf");
     }
 
     /**

@@ -50,7 +50,7 @@ public class SipEncoder {
             rejectCrlf(uri, "request URI");
             rejectCrlf(version, "SIP version");
 
-            ByteBufUtil.writeUtf8(out, req.getMethod().name());
+            ByteBufUtil.writeUtf8(out, req.getMethodName());
             out.writeByte(' ');
             ByteBufUtil.writeUtf8(out, uri);
             out.writeByte(' ');

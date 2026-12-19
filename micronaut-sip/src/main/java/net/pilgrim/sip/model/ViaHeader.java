@@ -196,6 +196,20 @@ public class ViaHeader {
         }
     }
 
+    public static java.util.List<ViaHeader> parseAll(String rawVia) {
+        if (rawVia == null || rawVia.trim().isEmpty()) {
+            throw new IllegalArgumentException("Via header cannot be null or empty");
+        }
+        java.util.List<ViaHeader> result = new java.util.ArrayList<>();
+        for (String part : rawVia.split(",")) {
+            String trimmed = part.trim();
+            if (!trimmed.isEmpty()) {
+                result.add(parse(trimmed));
+            }
+        }
+        return result;
+    }
+
     /**
      * Resolves the response destination address according to RFC 3261 Section 18.2.2 and RFC 3581 Section 4.
      */
@@ -206,10 +220,8 @@ public class ViaHeader {
             targetPort = getRport();
         } else if (port > 0) {
             targetPort = port;
-        } else if (fallback != null && fallback.getPort() > 0) {
-            targetPort = fallback.getPort();
         } else {
-            targetPort = 5060;
+            targetPort = defaultPortForProtocol(protocol);
         }
 
         if (targetHost == null || targetHost.isEmpty()) {
@@ -220,6 +232,16 @@ public class ViaHeader {
         }
 
         return new InetSocketAddress(targetHost, targetPort);
+    }
+
+    private static int defaultPortForProtocol(String protocol) {
+        if (protocol != null) {
+            String upper = protocol.trim().toUpperCase(Locale.ROOT);
+            if (upper.endsWith("/TLS") || upper.endsWith("/WSS")) {
+                return 5061;
+            }
+        }
+        return 5060;
     }
 
     @Override

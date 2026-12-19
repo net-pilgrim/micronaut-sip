@@ -109,7 +109,9 @@ public class SipRequest extends SipMessage {
             }
 
             if (modified) {
-                headers.setTopVia(topVia.toString());
+                int commaIdx = topViaStr.indexOf(',');
+                String trailingVias = commaIdx != -1 ? topViaStr.substring(commaIdx) : "";
+                headers.setTopVia(topVia.toString() + trailingVias);
             }
         } catch (Exception ignored) {
             // Ignore malformed via here; parser or validator will handle invalid syntax

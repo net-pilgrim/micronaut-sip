@@ -90,4 +90,66 @@ class SipStreamFrameDecoderTest {
         assertEquals(SipTransport.TCP, msg.getTransport());
         assertEquals("frag-call-id", msg.getCallId());
     }
+
+    @Test
+    void testMissingContentLengthOnStreamClosesChannel() {
+        SipParser parser = new SipParser();
+        EmbeddedChannel channel = new EmbeddedChannel(new SipStreamFrameDecoder(parser, SipTransport.TCP));
+
+        String missingCl = "OPTIONS sip:server SIP/2.0\r\n" +
+                "Via: SIP/2.0/TCP 127.0.0.1:5060;branch=z9hG4bK-nocl\r\n" +
+                "To: <sip:server>\r\n" +
+                "From: <sip:client>;tag=1\r\n" +
+                "Call-ID: no-cl\r\n" +
+                "CSeq: 1 OPTIONS\r\n\r\n";
+
+        channel.writeInbound(Unpooled.copiedBuffer(missingCl, StandardCharsets.UTF_8));
+        assertNull(channel.readInbound());
+        assertFalse(channel.isOpen(), "Stream transport MUST reject missing Content-Length (RFC 3261 §18.3)");
+    }
+
+    @Test
+    void testDuplicateContentLengthClosesChannel() {
+        SipParser parser = new SipParser();
+        EmbeddedChannel channel = new EmbeddedChannel(new SipStreamFrameDecoder(parser, SipTransport.TCP));
+
+        String smuggled = "MESSAGE sip:bob@example.com SIP/2.0\r\n" +
+                "Via: SIP/2.0/TCP 127.0.0.1:5060;branch=z9hG4bK-dup\r\n" +
+                "To: <sip:bob@example.com>\r\n" +
+                "From: <sip:alice@example.com>;tag=1\r\n" +
+                "Call-ID: dup-cl\r\n" +
+                "CSeq: 1 MESSAGE\r\n" +
+                "Content-Length: 0\r\n" +
+                "l: 4\r\n\r\nBODY";
+
+        channel.writeInbound(Unpooled.copiedBuffer(smuggled, StandardCharsets.UTF_8));
+        assertNull(channel.readInbound());
+        assertFalse(channel.isOpen(), "Duplicate Content-Length headers must be rejected to prevent smuggling");
+    }
+
+    @Test
+    void testFoldedContentLengthAndByteByByteDelivery() {
+        SipParser parser = new SipParser();
+        EmbeddedChannel channel = new EmbeddedChannel(new SipStreamFrameDecoder(parser, SipTransport.TCP));
+
+        String raw = "MESSAGE sip:bob@example.com SIP/2.0\r\n" +
+                "Via: SIP/2.0/TCP 127.0.0.1:5060;branch=z9hG4bK-fold\r\n" +
+                "To: <sip:bob@example.com>\r\n" +
+                "From: <sip:alice@example.com>;tag=1\r\n" +
+                "Call-ID: fold-cl\r\n" +
+                "CSeq: 1 MESSAGE\r\n" +
+                "Content-Length:\r\n" +
+                " 5\r\n\r\nHELLO";
+
+        byte[] bytes = raw.getBytes(StandardCharsets.UTF_8);
+        for (int i = 0; i < bytes.length - 1; i++) {
+            channel.writeInbound(Unpooled.wrappedBuffer(new byte[]{bytes[i]}));
+            assertNull(channel.readInbound());
+        }
+        channel.writeInbound(Unpooled.wrappedBuffer(new byte[]{bytes[bytes.length - 1]}));
+
+        SipMessage msg = channel.readInbound();
+        assertNotNull(msg, "Folded Content-Length delivered byte-by-byte should decode cleanly");
+        assertEquals("HELLO", msg.getBodyAsString());
+    }
 }

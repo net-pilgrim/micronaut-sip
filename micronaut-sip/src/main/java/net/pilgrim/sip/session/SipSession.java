@@ -2,13 +2,17 @@ package net.pilgrim.sip.session;
 
 import net.pilgrim.sip.model.SipRequest;
 import net.pilgrim.sip.model.SipResponse;
+import net.pilgrim.sip.model.SipUri;
 import net.pilgrim.sip.session.state.*;
 
 import java.net.InetSocketAddress;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.Collections;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Represents an active SIP session or dialog context governed by a Harel Statechart.
@@ -23,12 +27,14 @@ public class SipSession {
     }
 
     private final String callId;
-    private String localTag;
-    private String remoteTag;
-    private InetSocketAddress remoteAddress;
+    private volatile String localTag;
+    private volatile String remoteTag;
+    private volatile InetSocketAddress remoteAddress;
+    private volatile SipUri remoteTarget;
+    private volatile List<String> routeSet = Collections.emptyList();
 
-    // Harel Statechart Core State & Orthogonal Regions
-    private volatile SipDialogState dialogState = new InitialDialogState();
+    // Harel Statechart Core State & Orthogonal Regions (atomic to prevent TERMINATED resurrection)
+    private final AtomicReference<SipDialogState> dialogState = new AtomicReference<>(new InitialDialogState());
     private final SdpOfferAnswerContext offerAnswerContext = new SdpOfferAnswerContext();
     private final ReliableProvisionalContext reliableContext = new ReliableProvisionalContext();
 
@@ -73,34 +79,50 @@ public class SipSession {
         this.remoteAddress = remoteAddress;
     }
 
+    public SipUri getRemoteTarget() {
+        return remoteTarget;
+    }
+
+    public void setRemoteTarget(SipUri remoteTarget) {
+        this.remoteTarget = remoteTarget;
+    }
+
+    public List<String> getRouteSet() {
+        return routeSet;
+    }
+
+    public void setRouteSet(List<String> routeSet) {
+        this.routeSet = routeSet != null ? List.copyOf(routeSet) : Collections.emptyList();
+    }
+
     public State getState() {
-        return dialogState.getId();
+        return dialogState.get().getId();
     }
 
     public SipDialogState getDialogState() {
-        return dialogState;
+        return dialogState.get();
     }
 
     public void transitionTo(SipDialogState newState) {
-        if (this.dialogState.isTerminal() && !newState.isTerminal()) {
-            // RFC 3261 §12.3: Once terminated, a dialog cannot transition back to any active state
+        if (newState == null) {
             return;
         }
-        this.dialogState = newState;
+        // RFC 3261 §12.3: Atomic transition prevents concurrent resurrection of a TERMINATED dialog
+        dialogState.updateAndGet(cur -> (cur.isTerminal() && !newState.isTerminal()) ? cur : newState);
         touch();
     }
 
     public void setState(State state) {
-        if (this.dialogState.isTerminal() && state != State.TERMINATED) {
-            // RFC 3261 §12.3: Once terminated, a dialog cannot transition back to any active state
+        if (state == null) {
             return;
         }
-        switch (state) {
-            case INITIAL -> transitionTo(new InitialDialogState());
-            case EARLY -> transitionTo(new EarlyDialogState());
-            case CONFIRMED -> transitionTo(new ConfirmedDialogState());
-            case TERMINATED -> transitionTo(new TerminatedDialogState());
-        }
+        SipDialogState next = switch (state) {
+            case INITIAL -> new InitialDialogState();
+            case EARLY -> new EarlyDialogState();
+            case CONFIRMED -> new ConfirmedDialogState();
+            case TERMINATED -> new TerminatedDialogState();
+        };
+        transitionTo(next);
     }
 
     // ==========================================
@@ -109,37 +131,37 @@ public class SipSession {
 
     public DialogTransitionResult handleInvite(SipRequest request, String sdpOffer) {
         touch();
-        return dialogState.handleInvite(this, request, sdpOffer);
+        return dialogState.get().handleInvite(this, request, sdpOffer);
     }
 
     public DialogTransitionResult handleProvisional(SipResponse response) {
         touch();
-        return dialogState.handleProvisional(this, response);
+        return dialogState.get().handleProvisional(this, response);
     }
 
     public DialogTransitionResult handleAck(SipRequest request, String sdpAnswer) {
         touch();
-        return dialogState.handleAck(this, request, sdpAnswer);
+        return dialogState.get().handleAck(this, request, sdpAnswer);
     }
 
     public DialogTransitionResult handlePrack(SipRequest request, String rack, String prackBody) {
         touch();
-        return dialogState.handlePrack(this, request, rack, prackBody);
+        return dialogState.get().handlePrack(this, request, rack, prackBody);
     }
 
     public DialogTransitionResult handleBye(SipRequest request) {
         touch();
-        return dialogState.handleBye(this, request);
+        return dialogState.get().handleBye(this, request);
     }
 
     public DialogTransitionResult handleCancel(SipRequest request) {
         touch();
-        return dialogState.handleCancel(this, request);
+        return dialogState.get().handleCancel(this, request);
     }
 
     public DialogTransitionResult handleTimeout(String reason) {
         touch();
-        return dialogState.handleTimeout(this, reason);
+        return dialogState.get().handleTimeout(this, reason);
     }
 
     public SdpOfferAnswerContext getOfferAnswerContext() {

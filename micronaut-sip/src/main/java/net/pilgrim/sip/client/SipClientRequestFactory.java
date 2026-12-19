@@ -6,8 +6,13 @@ import net.pilgrim.sip.model.*;
 import net.pilgrim.sip.transport.strategy.SipTransportRegistry;
 import net.pilgrim.sip.transport.strategy.SipTransportStrategy;
 
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import java.util.Locale;
 import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ConcurrentMap;
 import java.util.concurrent.atomic.AtomicLong;
 
 /**
@@ -17,9 +22,12 @@ import java.util.concurrent.atomic.AtomicLong;
  */
 final class SipClientRequestFactory {
 
+    private static final int MAX_DIALOG_CSEQ_ENTRIES = 10_000;
+
     private final SipServerConfiguration configuration;
     private final SipTransportRegistry transportRegistry;
     private final AtomicLong cseqCounter = new AtomicLong(1);
+    private final ConcurrentMap<String, AtomicLong> dialogCSeqCounters = new ConcurrentHashMap<>();
 
     SipClientRequestFactory(SipServerConfiguration configuration, SipTransportRegistry transportRegistry) {
         this.configuration = configuration;
@@ -44,10 +52,18 @@ final class SipClientRequestFactory {
             headers.setTo("<" + request.getUri().toString() + ">");
         }
         if (request.getCSeq() == null) {
-            headers.setCSeq(cseqCounter.getAndIncrement() + " " + request.getMethod().name());
+            headers.setCSeq(nextCSeqFor(request.getCallId(), 0) + " " + request.getMethodName());
+        } else if (request.getCallId() != null) {
+            long existing = extractCSeqNumber(request);
+            if (existing > 0) {
+                seedDialogCSeq(request.getCallId(), existing);
+            }
         }
         if (headers.getVia() == null) {
             headers.addVia(strategy.formatViaHeader(host, localPort, newBranch(), true));
+        }
+        if (headers.getContact() == null && isDialogForming(request.getMethod())) {
+            headers.setContact(strategy.formatContactUri(host, localPort, "client"));
         }
         if (!headers.contains(SipHeaders.MAX_FORWARDS)) {
             headers.setMaxForwards(70);
@@ -74,7 +90,9 @@ final class SipClientRequestFactory {
                         SipTransport transport,
                         String body,
                         String contentType) {
-        SipRequest ack = new SipRequest(SipMethod.ACK, originalInvite.getUri());
+        boolean is2xx = response.getStatusCode() >= 200 && response.getStatusCode() < 300;
+        SipUri targetUri = is2xx ? resolveRemoteTarget(originalInvite, response) : originalInvite.getUri();
+        SipRequest ack = new SipRequest(SipMethod.ACK, targetUri);
         ack.setTransport(transport);
         SipHeaders ackHeaders = ack.getHeaders();
 
@@ -83,6 +101,9 @@ final class SipClientRequestFactory {
         ackHeaders.setTo(response.getTo());
         ackHeaders.setCSeq(extractCSeqNumber(originalInvite) + " ACK");
         ackHeaders.setMaxForwards(70);
+        if (is2xx) {
+            applyRouteSet(ackHeaders, response);
+        }
 
         SipTransportStrategy strategy = transportRegistry.get(transport);
         int localPort = strategy.getPort(configuration);
@@ -102,14 +123,7 @@ final class SipClientRequestFactory {
                           SipTransport transport,
                           String body,
                           String contentType) {
-        SipUri targetUri = originalInvite.getUri();
-        String contact = reliableProvisionalResponse.getContact();
-        if (contact != null && !contact.isBlank()) {
-            try {
-                SipUri extracted = SipUri.extractUri(contact);
-                if (extracted != null) targetUri = extracted;
-            } catch (Exception ignored) {}
-        }
+        SipUri targetUri = resolveRemoteTarget(originalInvite, reliableProvisionalResponse);
 
         SipRequest prack = new SipRequest(SipMethod.PRACK, targetUri);
         prack.setTransport(transport);
@@ -118,8 +132,9 @@ final class SipClientRequestFactory {
         prackHeaders.setCallId(reliableProvisionalResponse.getCallId());
         prackHeaders.setFrom(reliableProvisionalResponse.getFrom());
         prackHeaders.setTo(reliableProvisionalResponse.getTo());
-        prackHeaders.setCSeq(cseqCounter.incrementAndGet() + " PRACK");
+        prackHeaders.setCSeq(nextCSeqFor(reliableProvisionalResponse.getCallId(), extractCSeqNumber(originalInvite)) + " PRACK");
         prackHeaders.setMaxForwards(70);
+        applyRouteSet(prackHeaders, reliableProvisionalResponse);
 
         String rseq = reliableProvisionalResponse.getHeaders().getRSeq();
         String origCSeq = reliableProvisionalResponse.getCSeq();
@@ -132,13 +147,19 @@ final class SipClientRequestFactory {
     }
 
     SipRequest buildBye(SipRequest originalInvite, SipResponse okResponse) {
-        SipRequest bye = new SipRequest(SipMethod.BYE, originalInvite.getUri());
+        SipUri targetUri = resolveRemoteTarget(originalInvite, okResponse);
+        SipRequest bye = new SipRequest(SipMethod.BYE, targetUri);
         SipHeaders byeHeaders = bye.getHeaders();
-        byeHeaders.setCallId(okResponse.getCallId());
+        String callId = okResponse.getCallId();
+        byeHeaders.setCallId(callId);
         byeHeaders.setFrom(okResponse.getFrom());
         byeHeaders.setTo(okResponse.getTo());
-        byeHeaders.setCSeq(cseqCounter.incrementAndGet() + " BYE");
+        byeHeaders.setCSeq(nextCSeqFor(callId, extractCSeqNumber(originalInvite)) + " BYE");
         byeHeaders.setMaxForwards(70);
+        applyRouteSet(byeHeaders, okResponse);
+        if (callId != null) {
+            dialogCSeqCounters.remove(callId);
+        }
         return bye;
     }
 
@@ -163,14 +184,16 @@ final class SipClientRequestFactory {
     }
 
     SipRequest buildDtmfInfo(SipRequest originalInvite, SipResponse okResponse, DtmfSignal signal, SipTransport transport) {
-        SipRequest info = new SipRequest(SipMethod.INFO, originalInvite.getUri());
+        SipUri targetUri = resolveRemoteTarget(originalInvite, okResponse);
+        SipRequest info = new SipRequest(SipMethod.INFO, targetUri);
         info.setTransport(transport);
         SipHeaders headers = info.getHeaders();
         headers.setCallId(okResponse.getCallId());
         headers.setFrom(okResponse.getFrom());
         headers.setTo(okResponse.getTo());
-        headers.setCSeq(cseqCounter.incrementAndGet() + " INFO");
+        headers.setCSeq(nextCSeqFor(okResponse.getCallId(), extractCSeqNumber(originalInvite)) + " INFO");
         headers.setMaxForwards(70);
+        applyRouteSet(headers, okResponse);
         info.setDtmf(signal);
         return info;
     }
@@ -230,6 +253,86 @@ final class SipClientRequestFactory {
     private String resolveClientHost() {
         String advertised = configuration != null ? configuration.resolveAdvertisedIp() : null;
         return (advertised != null && !advertised.isBlank()) ? advertised : "127.0.0.1";
+    }
+
+    private static boolean isDialogForming(SipMethod method) {
+        return method == SipMethod.INVITE || method == SipMethod.SUBSCRIBE || method == SipMethod.REFER;
+    }
+
+    private long nextCSeqFor(String callId, long minExisting) {
+        if (callId == null || callId.isBlank()) {
+            return cseqCounter.getAndIncrement();
+        }
+        if (dialogCSeqCounters.size() > MAX_DIALOG_CSEQ_ENTRIES) {
+            dialogCSeqCounters.clear();
+        }
+        AtomicLong counter = dialogCSeqCounters.computeIfAbsent(callId, k -> new AtomicLong(Math.max(0, minExisting)));
+        return counter.updateAndGet(cur -> Math.max(cur, minExisting) + 1);
+    }
+
+    private void seedDialogCSeq(String callId, long seq) {
+        if (callId == null || callId.isBlank() || seq <= 0) return;
+        dialogCSeqCounters.computeIfAbsent(callId, k -> new AtomicLong(seq))
+                .accumulateAndGet(seq, Math::max);
+    }
+
+    private static SipUri resolveRemoteTarget(SipRequest originalInvite, SipResponse response) {
+        if (response != null) {
+            String contact = response.getContact();
+            if (contact != null && !contact.isBlank()) {
+                try {
+                    SipUri extracted = SipUri.extractUri(contact);
+                    if (extracted != null) return extracted;
+                } catch (Exception ignored) {}
+            }
+        }
+        return originalInvite.getUri();
+    }
+
+    /**
+     * RFC 3261 §12.1.2 / §12.2.1.1: UAC reverses Record-Route headers from the dialog-establishing
+     * response to construct the Route header set for in-dialog requests.
+     */
+    private static void applyRouteSet(SipHeaders targetHeaders, SipResponse response) {
+        if (response == null) return;
+        List<String> rawRecordRoutes = response.getHeaders().getAll(SipHeaders.RECORD_ROUTE);
+        if (rawRecordRoutes.isEmpty()) return;
+
+        List<String> routeEntries = new ArrayList<>();
+        for (String headerVal : rawRecordRoutes) {
+            for (String entry : splitHeaderValues(headerVal)) {
+                if (!entry.isEmpty()) {
+                    routeEntries.add(entry);
+                }
+            }
+        }
+        Collections.reverse(routeEntries);
+        for (String route : routeEntries) {
+            targetHeaders.add(SipHeaders.ROUTE, route);
+        }
+    }
+
+    private static List<String> splitHeaderValues(String headerValue) {
+        List<String> parts = new ArrayList<>();
+        if (headerValue == null || headerValue.isBlank()) return parts;
+        int start = 0;
+        boolean inAngles = false;
+        boolean inQuotes = false;
+        for (int i = 0; i < headerValue.length(); i++) {
+            char c = headerValue.charAt(i);
+            if (c == '"' && (i == 0 || headerValue.charAt(i - 1) != '\\')) {
+                inQuotes = !inQuotes;
+            } else if (!inQuotes && c == '<') {
+                inAngles = true;
+            } else if (!inQuotes && c == '>') {
+                inAngles = false;
+            } else if (!inQuotes && !inAngles && c == ',') {
+                parts.add(headerValue.substring(start, i).trim());
+                start = i + 1;
+            }
+        }
+        parts.add(headerValue.substring(start).trim());
+        return parts;
     }
 
     private static long extractCSeqNumber(SipRequest request) {

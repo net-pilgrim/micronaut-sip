@@ -7,12 +7,17 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.Locale;
+import java.util.regex.Pattern;
 
 /**
  * High-performance, RFC 3261 compliant SIP message parser.
  * Handles header folding, compact header names, status lines, request lines, and body extraction.
  */
 public class SipParser {
+
+    private static final Pattern SIP_VERSION_PATTERN = Pattern.compile("(?i)^SIP/\\d+\\.\\d+$");
+    private static final Pattern SIP_TOKEN_PATTERN = Pattern.compile("^[A-Za-z0-9!#$%&'*+\\-.^_`|~]+$");
 
     private final int maxMessageSizeBytes;
     private final int maxHeaderCount;
@@ -114,7 +119,7 @@ public class SipParser {
 
         // Determine if Request or Response
         SipMessage message;
-        if (startLine.toUpperCase().startsWith("SIP/2.0 ")) {
+        if (startLine.toUpperCase(Locale.ROOT).startsWith("SIP/")) {
             message = parseStatusLine(startLine);
         } else {
             message = parseRequestLine(startLine);
@@ -146,31 +151,37 @@ public class SipParser {
             req.processNatVia(remoteAddress);
         }
 
-        // Validate and process body according to Content-Length
-        if (message.getHeaders().contains(SipHeaders.CONTENT_LENGTH)) {
-            String clStr = message.getHeaders().get(SipHeaders.CONTENT_LENGTH);
-            if (clStr != null) {
-                try {
-                    int parsedCl = Integer.parseInt(clStr.trim());
-                    if (parsedCl < 0) {
-                        throw new SipParseException("Negative Content-Length: " + parsedCl);
-                    }
-                } catch (NumberFormatException e) {
-                    throw new SipParseException("Invalid non-numeric Content-Length: " + clStr);
+        // Validate and process body according to Content-Length (RFC 3261 §18.3 / §20.14)
+        List<String> clValues = message.getHeaders().getAll(SipHeaders.CONTENT_LENGTH);
+        if (clValues.size() > 1) {
+            throw new SipParseException("Duplicate Content-Length headers are not permitted");
+        }
+        int contentLength = 0;
+        if (!clValues.isEmpty()) {
+            String clStr = clValues.get(0);
+            try {
+                contentLength = Integer.parseInt(clStr.trim());
+                if (contentLength < 0) {
+                    throw new SipParseException("Negative Content-Length: " + contentLength);
                 }
+            } catch (NumberFormatException e) {
+                throw new SipParseException("Invalid non-numeric Content-Length: " + clStr);
             }
         }
 
-        int contentLength = message.getHeaders().getContentLength();
         int availableBody = (bodyStartOffset != -1) ? (bytes.length - bodyStartOffset) : 0;
-        if (contentLength > 0 && availableBody > 0) {
-            int toCopy = Math.min(contentLength, availableBody);
-            message.setBody(Arrays.copyOfRange(bytes, bodyStartOffset, bodyStartOffset + toCopy));
-        } else if (availableBody > 0 && message.getHeaders().contains(SipHeaders.CONTENT_LENGTH)) {
-            // Explicit Content-Length: 0
-            message.setBody(new byte[0]);
+        if (!clValues.isEmpty()) {
+            if (contentLength > availableBody) {
+                throw new SipParseException("SIP body truncated: declared Content-Length=" + contentLength
+                        + " but only " + availableBody + " bytes available");
+            }
+            if (contentLength > 0) {
+                message.setBody(Arrays.copyOfRange(bytes, bodyStartOffset, bodyStartOffset + contentLength));
+            } else {
+                message.setBody(new byte[0]);
+            }
         } else if (availableBody > 0) {
-            // UDP with omitted Content-Length: whole payload is body
+            // UDP with omitted Content-Length: whole remaining datagram payload is body
             message.setBody(Arrays.copyOfRange(bytes, bodyStartOffset, bytes.length));
         }
 
@@ -195,11 +206,17 @@ public class SipParser {
             throw new SipParseException("Invalid SIP status line: " + line);
         }
         String version = parts[0];
+        if (!SipMessage.SIP_VERSION_2_0.equalsIgnoreCase(version)) {
+            throw new SipParseException("Unsupported SIP version in status line: " + version);
+        }
         int statusCode;
         try {
             statusCode = Integer.parseInt(parts[1]);
         } catch (NumberFormatException e) {
             throw new SipParseException("Invalid status code in status line: " + line);
+        }
+        if (statusCode < 100 || statusCode > 699) {
+            throw new SipParseException("SIP status code out of range (100..699): " + statusCode);
         }
         String reasonPhrase = parts.length >= 3 ? parts[2].trim() : SipStatus.getReasonPhrase(statusCode);
 
@@ -211,22 +228,30 @@ public class SipParser {
     private SipRequest parseRequestLine(String line) {
         // e.g. "INVITE sip:bob@example.com SIP/2.0"
         String[] parts = line.split("\\s+");
-        if (parts.length < 3) {
+        if (parts.length != 3) {
             throw new SipParseException("Invalid SIP request line: " + line);
         }
         String methodStr = parts[0];
         String uriStr = parts[1];
         String version = parts[2];
 
-        SipMethod method;
-        try {
-            method = SipMethod.from(methodStr);
-        } catch (Exception e) {
-            throw new SipParseException("Unsupported SIP method: " + methodStr, e);
+        if (!SIP_VERSION_PATTERN.matcher(version).matches()) {
+            throw new SipParseException("Invalid SIP version in request line: " + version);
+        }
+        if (!SIP_TOKEN_PATTERN.matcher(methodStr).matches()) {
+            throw new SipParseException("Invalid SIP method token: " + methodStr);
         }
 
         SipUri uri = SipUri.parse(uriStr);
-        SipRequest request = new SipRequest(method, uri);
+        SipRequest request;
+        if (SipMethod.isStandard(methodStr)) {
+            request = new SipRequest(SipMethod.from(methodStr), uri);
+        } else {
+            // RFC 3261 §8.2.1: Accept unknown extension method tokens so UAS can reply 501/405
+            request = new SipRequest();
+            request.setCustomMethod(methodStr.toUpperCase(Locale.ROOT));
+            request.setUri(uri);
+        }
         request.setSipVersion(version);
         return request;
     }
