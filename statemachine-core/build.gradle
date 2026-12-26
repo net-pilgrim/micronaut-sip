@@ -16,6 +16,7 @@ dependencies {
 
     api("io.micronaut:micronaut-core")
     api("org.slf4j:slf4j-api")
+    compileOnly("io.micronaut:micronaut-inject-java")
 
     testImplementation(platform("org.junit:junit-bom:5.12.2"))
     testImplementation("org.junit.jupiter:junit-jupiter-api")

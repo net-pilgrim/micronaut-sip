@@ -263,7 +263,7 @@ public class StateMachineSession {
 
         try {
             for (Transition transition : definition.transitions()) {
-                if (transition.matches(activeState, event, variables)) {
+                if (transition.matches(this, activeState, event, variables)) {
                     executeMatchedTransition(activeState, transition, event);
                     return true;
                 }
@@ -383,7 +383,7 @@ public class StateMachineSession {
             String activeState = getCurrentState();
             Transition matched = null;
             for (Transition transition : definition.transitions()) {
-                if (transition.matches(activeState, null, variables)) {
+                if (transition.matches(this, activeState, null, variables)) {
                     matched = transition;
                     break;
                 }

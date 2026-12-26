@@ -572,3 +572,169 @@ Feature: Early Media and Session Progress (RFC 3960 / RFC 3261)
     Then "Alice" receives "200 OK" within 2 seconds
     And the dialog between "Alice" and "Bob" is in state "TERMINATED"
 ```
+
+---
+
+## Example Typed & Annotated State Machines (`:statemachine-core`)
+
+`:statemachine-core` supports both XML/SCXML documents and strongly typed Java state machines compiled down to the same thread-safe, zero-reflection `StateMachineSession` runtime.
+
+### 1. Typed Fluent Java Builder (`TypedStateMachineBuilder`)
+
+Define states and events as Java enums, build one reusable immutable `TypedStateMachineDefinition`, and spawn independent sessions per entity:
+
+```java
+import io.micronaut.core.annotation.Introspected;
+import net.pilgrim.statemachine.typed.*;
+import java.time.Duration;
+
+enum OrderState { CREATED, AWAITING_PAYMENT, PAID, VIP_SHIPPING, STANDARD_SHIPPING, COMPLETED, CANCELLED }
+enum OrderEvent { PLACE, PAY, PING, SHIP, TIMEOUT }
+
+@Introspected
+final class OrderCtx {
+    final boolean vip;
+    int paidAmount;
+    OrderCtx(boolean vip) { this.vip = vip; }
+    public boolean isVip() { return vip; }
+}
+
+// 1. Build a reusable, thread-safe blueprint once
+TypedStateMachineBuilder<OrderState, OrderEvent, OrderCtx> builder = TypedStateMachineDefinition
+        .<OrderState, OrderEvent, OrderCtx>builder("order_flow", OrderState.class, OrderEvent.class)
+        .initial(OrderState.CREATED)
+        .finalState(OrderState.COMPLETED, OrderState.CANCELLED)
+        .onEntry(OrderState.AWAITING_PAYMENT, ctx -> System.out.println("Waiting for payment"));
+
+builder.transition()
+        .from(OrderState.CREATED)
+        .on(OrderEvent.PLACE)
+        .to(OrderState.AWAITING_PAYMENT);
+
+// Targetless (internal) transition — stays in AWAITING_PAYMENT without running onExit/onEntry
+builder.transition()
+        .from(OrderState.AWAITING_PAYMENT)
+        .on(OrderEvent.PING)
+        .perform(ctx -> System.out.println("Still waiting..."));
+
+// Guarded transition with typed payload (multiple .when() predicates compose with &&)
+builder.transition()
+        .from(OrderState.AWAITING_PAYMENT)
+        .on(OrderEvent.PAY)
+        .to(OrderState.PAID)
+        .when((ctx, ev) -> ev.payloadAs(Integer.class) != null)
+        .when((ctx, ev) -> ev.payloadAs(Integer.class) >= 100)
+        .perform((ctx, ev) -> ctx.paidAmount = ev.payloadAs(Integer.class));
+
+// Eventless (automatic) routing using a hybrid @Introspected SCXML guard expression
+builder.transition()
+        .from(OrderState.PAID)
+        .to(OrderState.VIP_SHIPPING)
+        .whenExpr("ctx.vip");
+
+builder.transition()
+        .from(OrderState.PAID)
+        .to(OrderState.STANDARD_SHIPPING);
+
+builder.transition()
+        .from(OrderState.VIP_SHIPPING, OrderState.STANDARD_SHIPPING)
+        .on(OrderEvent.SHIP)
+        .to(OrderState.COMPLETED);
+
+builder.transition()
+        .from(OrderState.AWAITING_PAYMENT)
+        .on(OrderEvent.TIMEOUT)
+        .to(OrderState.CANCELLED);
+
+TypedStateMachineDefinition<OrderState, OrderEvent, OrderCtx> definition = builder.build();
+
+// 2. Create sessions and fire typed events / virtual-thread timers
+TypedStateMachine<OrderState, OrderEvent, OrderCtx> fsm = definition.create("ord-1", new OrderCtx(true));
+fsm.fire(OrderEvent.PLACE);
+fsm.schedule(OrderEvent.TIMEOUT, Duration.ofSeconds(30), "payTimeout");
+
+fsm.fire(OrderEvent.PAY, 250);       // PAID -> auto-routes to VIP_SHIPPING
+fsm.cancelTimer("payTimeout");
+fsm.fire(OrderEvent.SHIP);           // enters final state COMPLETED and terminates session
+```
+
+### 2. Declarative Micronaut AOT Annotations (`@StateMachine`)
+
+Declare state machine handlers on a Micronaut `@Singleton` bean. Methods annotated with `@OnTransition` (repeatable), `@OnEntry`, `@OnExit`, and `@Guard` are bound at compile time via Micronaut `@Executable` (zero runtime reflection) and accept any subset/order of `(Context, TypedEvent<E>, E, S, Event, StateMachineSession)`:
+
+```java
+import net.pilgrim.statemachine.annotation.*;
+import net.pilgrim.statemachine.runtime.StateMachineSession;
+import net.pilgrim.statemachine.typed.TypedEvent;
+
+enum TicketState { OPEN, IN_PROGRESS, ESCALATED, RESOLVED, CLOSED }
+enum TicketEvent { ASSIGN, COMMENT, RESOLVE }
+
+final class TicketCtx {
+    final boolean urgent;
+    int comments;
+    TicketCtx(boolean urgent) { this.urgent = urgent; }
+}
+
+@StateMachine(
+        id = "ticket_flow",
+        states = TicketState.class,
+        events = TicketEvent.class,
+        initial = "OPEN",
+        finals = {"CLOSED"}
+)
+public class TicketWorkflow {
+
+    @Guard
+    boolean isUrgent(TicketCtx ctx) {
+        return ctx.urgent;
+    }
+
+    @Guard("hasComment")
+    boolean checkComment(TypedEvent<TicketEvent> event) {
+        String note = event.payloadAs(String.class);
+        return note != null && !note.isBlank();
+    }
+
+    // Lower order runs first (priority guard -> fallback branch)
+    @OnTransition(from = "OPEN", on = "ASSIGN", to = "ESCALATED", guard = "isUrgent", order = 1)
+    void assignUrgent(TicketCtx ctx, TicketEvent event) { }
+
+    @OnTransition(from = "OPEN", on = "ASSIGN", to = "IN_PROGRESS", order = 2)
+    void assignNormal(TicketCtx ctx) { }
+
+    // Targetless guarded transition
+    @OnTransition(from = {"IN_PROGRESS", "ESCALATED"}, on = "COMMENT", guard = "hasComment")
+    void recordComment(TicketCtx ctx, TypedEvent<TicketEvent> event) {
+        ctx.comments++;
+    }
+
+    // Repeatable @OnTransition on the same handler method
+    @OnTransition(from = "IN_PROGRESS", on = "RESOLVE", to = "RESOLVED")
+    @OnTransition(from = "ESCALATED", on = "RESOLVE", to = "RESOLVED")
+    void resolve(TicketCtx ctx, StateMachineSession session) { }
+
+    // Eventless automatic transition: RESOLVED -> CLOSED (terminates upon entering final state)
+    @OnTransition(from = "RESOLVED", to = "CLOSED")
+    void autoClose(TicketCtx ctx) { }
+
+    @OnEntry("CLOSED")
+    void onClosed(TicketCtx ctx) { }
+}
+```
+
+Inject `AnnotatedStateMachineFactory` to create sessions from the cached AOT blueprint:
+
+```java
+TypedStateMachine<TicketState, TicketEvent, TicketCtx> fsm =
+        factory.create(TicketWorkflow.class, "ticket-42", new TicketCtx(true));
+
+fsm.fire(TicketEvent.ASSIGN);                    // -> ESCALATED
+fsm.fire(TicketEvent.COMMENT, "investigating");  // stays ESCALATED, increments comments
+fsm.fire(TicketEvent.RESOLVE);                   // -> RESOLVED -> auto-transitions to CLOSED (terminated)
+```
+
+> **Compile-Time Validation (Optional):** `AnnotatedStateMachineFactory` always validates all state, event, and `@Guard` names fail-fast when loading a definition. To catch typos during `javac` compilation as well, add `:statemachine-core` to your `annotationProcessor` classpath so `StateMachineTypeElementVisitor` runs automatically:
+> ```groovy
+> annotationProcessor("net.pilgrim:statemachine-core:<version>")
+> ```

@@ -16,18 +16,28 @@ public record Transition(
         String state,
         String target,
         String cond,
+        Guard guard,
         List<Action> actions
 ) {
 
     public Transition(String event, String state, String target, String cond, List<Action> actions) {
+        this(event, state, target, cond, null, actions);
+    }
+
+    public Transition(String event, String state, String target, String cond, Guard guard, List<Action> actions) {
         this.event = event;
         this.state = state;
         this.target = target;
         this.cond = cond;
+        this.guard = guard;
         this.actions = actions != null ? List.copyOf(actions) : Collections.emptyList();
     }
 
     public boolean matches(String currentState, Event ev, Map<String, Object> variables) {
+        return matches(null, currentState, ev, variables);
+    }
+
+    public boolean matches(StateMachineSession session, String currentState, Event ev, Map<String, Object> variables) {
         // 1. State match
         if (state != null && !state.isBlank()) {
             boolean matched = false;
@@ -89,7 +99,14 @@ public record Transition(
                 evalScope.put("event$", ev);
                 evalScope.put("_event", ev);
             }
-            return ExpressionEvaluator.evaluateCondition(cond, variables, evalScope);
+            if (!ExpressionEvaluator.evaluateCondition(cond, variables, evalScope)) {
+                return false;
+            }
+        }
+
+        // 4. Programmatic guard match
+        if (guard != null && !guard.evaluate(session, ev)) {
+            return false;
         }
 
         return true;
