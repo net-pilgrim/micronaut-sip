@@ -2,6 +2,7 @@ package net.pilgrim.mailbox;
 
 import io.micronaut.test.extensions.junit5.annotation.MicronautTest;
 import jakarta.inject.Inject;
+import net.pilgrim.mailbox.config.MailboxConfiguration;
 import net.pilgrim.mailbox.service.MailboxRecordingService;
 import net.pilgrim.sip.rtp.media.AudioRecording;
 import org.junit.jupiter.api.Test;
@@ -146,5 +147,21 @@ class MailboxRecordingServiceTest {
         recordingService.deleteMessage(k1);
         recordingService.deleteMessage(k2);
         assertEquals(0, recordingService.getOwnerMessageCount("diana"));
+    }
+
+    @Test
+    void testListMessagesForOwnerWithStoragePrefix() {
+        for (String prefix : new String[]{"tenant-a", "tenant-b/"}) {
+            MailboxConfiguration cfg = new MailboxConfiguration();
+            cfg.setStoragePrefix(prefix);
+            MailboxRecordingService svc = new MailboxRecordingService(recordingService.getObjectStorage(), cfg);
+            AudioRecording rec = new AudioRecording("pref-1", new byte[3200], 8000, 1, 200);
+            String key = svc.storeMessage("pref-1", "eve", "sip:2001@pbx.local", rec);
+            assertNotNull(key);
+            assertTrue(key.startsWith(prefix.endsWith("/") ? prefix + "eve/" : prefix + "/eve/"));
+            var messages = svc.listMessagesForOwner("eve");
+            assertEquals(1, messages.size(), "Expected message under prefix '" + prefix + "'");
+            svc.deleteMessage(key);
+        }
     }
 }

@@ -16,7 +16,7 @@ sending a CAMEL / INAP PlayAnnouncement (PA) instruction:
 
 Usage:
   python3 demo/test-scp-call.py
-  python3 demo/test-scp-call.py --host 127.0.0.1 --port 5066
+  python3 demo/test-scp-call.py --host 127.0.0.1 --port 5080
   python3 demo/test-scp-call.py --transport tcp
 """
 
@@ -27,7 +27,7 @@ import time
 import uuid
 
 DEFAULT_HOST = "127.0.0.1"
-DEFAULT_PORT = 5060
+DEFAULT_PORT = 5080
 RTP_LOCAL_PORT = 41234
 
 
@@ -37,15 +37,20 @@ def parse_sip_message(raw_text):
     body = parts[1] if len(parts) > 1 else ""
 
     headers = {}
+    record_routes = []
     lines = header_block.split("\r\n")
     start_line = lines[0] if lines else ""
 
     for line in lines[1:]:
         if ":" in line:
             k, v = line.split(":", 1)
-            headers[k.strip().lower()] = v.strip()
+            key = k.strip().lower()
+            val = v.strip()
+            if key == "record-route":
+                record_routes.append(val)
+            headers[key] = val
 
-    return start_line, headers, body
+    return start_line, headers, body, record_routes
 
 
 def run_scp_call_demo(host=DEFAULT_HOST, port=DEFAULT_PORT, transport="udp"):
@@ -91,7 +96,7 @@ def run_scp_call_demo(host=DEFAULT_HOST, port=DEFAULT_PORT, transport="udp"):
         # Step 1: Send initial INVITE to Gateway
         print(f"\n[Step 1] Sending INVITE to sip:scp-call@{host}:{port}...")
         resp_text = send_sip_message(host, port, invite_req, is_tcp)
-        start_line, headers, body = parse_sip_message(resp_text)
+        start_line, headers, body, _ = parse_sip_message(resp_text)
         print(f"  <-- Received: {start_line}")
 
         # Check for 302 Moved Temporarily with PlayAnnouncement action
@@ -112,7 +117,8 @@ def run_scp_call_demo(host=DEFAULT_HOST, port=DEFAULT_PORT, transport="udp"):
         annc_call_id = f"annc-call-{uuid.uuid4().hex[:8]}@127.0.0.1"
         annc_invite = (
             f"INVITE {redirect_uri} SIP/2.0\r\n"
-            f"Via: SIP/2.0/{transport.upper()} 127.0.0.1:{RTP_LOCAL_PORT};branch=z9hG4bK-{uuid.uuid4().hex[:8]}\r\n"
+            f"Via: SIP/2.0/{transport.upper()} 127.0.0.1:{RTP_LOCAL_PORT};branch=z9hG4bK-{uuid.uuid4().hex[:8]};rport\r\n"
+            f"Max-Forwards: 70\r\n"
             f"From: <sip:caller@127.0.0.1>;tag={from_tag}-redirect\r\n"
             f"To: <{redirect_uri}>\r\n"
             f"Call-ID: {annc_call_id}\r\n"
@@ -124,7 +130,7 @@ def run_scp_call_demo(host=DEFAULT_HOST, port=DEFAULT_PORT, transport="udp"):
         )
 
         annc_resp = send_sip_message(host, port, annc_invite, is_tcp)
-        annc_start, annc_headers, annc_body = parse_sip_message(annc_resp)
+        annc_start, annc_headers, annc_body, annc_rr = parse_sip_message(annc_resp)
         print(f"  <-- Received: {annc_start}")
 
         if "200" not in annc_start:
@@ -132,17 +138,23 @@ def run_scp_call_demo(host=DEFAULT_HOST, port=DEFAULT_PORT, transport="udp"):
             return False
 
         to_header = annc_headers.get("to", f"<{redirect_uri}>")
+        raw_contact = annc_headers.get("contact", "")
+        dialog_target = raw_contact.split("<")[1].split(">")[0] if ("<" in raw_contact and ">" in raw_contact) else redirect_uri
+        route_headers = "".join(f"Route: {rr}\r\n" for rr in reversed(annc_rr))
         print("  [+] Announcement accepted with 200 OK!")
 
         # Step 3: Send ACK to establish media session
         print("\n[Step 3] Sending ACK to start audio streaming...")
         ack_req = (
-            f"ACK {redirect_uri} SIP/2.0\r\n"
-            f"Via: SIP/2.0/{transport.upper()} 127.0.0.1:{RTP_LOCAL_PORT};branch=z9hG4bK-{uuid.uuid4().hex[:8]}\r\n"
+            f"ACK {dialog_target} SIP/2.0\r\n"
+            f"Via: SIP/2.0/{transport.upper()} 127.0.0.1:{RTP_LOCAL_PORT};branch=z9hG4bK-{uuid.uuid4().hex[:8]};rport\r\n"
+            f"Max-Forwards: 70\r\n"
+            f"{route_headers}"
             f"From: <sip:caller@127.0.0.1>;tag={from_tag}-redirect\r\n"
             f"To: {to_header}\r\n"
             f"Call-ID: {annc_call_id}\r\n"
-            f"CSeq: 1 ACK\r\n\r\n"
+            f"CSeq: 1 ACK\r\n"
+            f"Content-Length: 0\r\n\r\n"
         )
         send_sip_fire_and_forget(host, port, ack_req, is_tcp)
 
@@ -163,15 +175,18 @@ def run_scp_call_demo(host=DEFAULT_HOST, port=DEFAULT_PORT, transport="udp"):
         # Step 5: Hangup call via BYE
         print("\n[Step 5] Terminating announcement session via BYE...")
         bye_req = (
-            f"BYE {redirect_uri} SIP/2.0\r\n"
-            f"Via: SIP/2.0/{transport.upper()} 127.0.0.1:{RTP_LOCAL_PORT};branch=z9hG4bK-{uuid.uuid4().hex[:8]}\r\n"
+            f"BYE {dialog_target} SIP/2.0\r\n"
+            f"Via: SIP/2.0/{transport.upper()} 127.0.0.1:{RTP_LOCAL_PORT};branch=z9hG4bK-{uuid.uuid4().hex[:8]};rport\r\n"
+            f"Max-Forwards: 70\r\n"
+            f"{route_headers}"
             f"From: <sip:caller@127.0.0.1>;tag={from_tag}-redirect\r\n"
             f"To: {to_header}\r\n"
             f"Call-ID: {annc_call_id}\r\n"
-            f"CSeq: 2 BYE\r\n\r\n"
+            f"CSeq: 2 BYE\r\n"
+            f"Content-Length: 0\r\n\r\n"
         )
         bye_resp = send_sip_message(host, port, bye_req, is_tcp)
-        bye_start, _, _ = parse_sip_message(bye_resp)
+        bye_start, _, _, _ = parse_sip_message(bye_resp)
         print(f"  <-- Received: {bye_start}")
 
         print("\n" + "=" * 60)
@@ -184,22 +199,49 @@ def run_scp_call_demo(host=DEFAULT_HOST, port=DEFAULT_PORT, transport="udp"):
 
 
 def send_sip_message(host, port, message_text, is_tcp):
+    """Sends a SIP request and skips provisional 1xx responses until a final response arrives."""
     data = message_text.encode("utf-8")
     if is_tcp:
         s = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         s.settimeout(5.0)
         s.connect((host, port))
         s.sendall(data)
-        resp = s.recv(65535).decode("utf-8", errors="replace")
-        s.close()
-        return resp
+        buf = b""
+        try:
+            while True:
+                sep = buf.find(b"\r\n\r\n")
+                if sep != -1:
+                    hdrs = buf[:sep].decode("utf-8", errors="replace")
+                    cl = 0
+                    for line in hdrs.split("\r\n")[1:]:
+                        if line.lower().startswith("content-length:") or line.lower().startswith("l:"):
+                            cl = int(line.split(":", 1)[1].strip())
+                            break
+                    total = sep + 4 + cl
+                    if len(buf) >= total:
+                        msg = buf[:total].decode("utf-8", errors="replace")
+                        buf = buf[total:]
+                        if not msg.startswith("SIP/2.0 1"):
+                            return msg
+                        continue
+                chunk = s.recv(65535)
+                if not chunk:
+                    return buf.decode("utf-8", errors="replace")
+                buf += chunk
+        finally:
+            s.close()
     else:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
         s.settimeout(5.0)
         s.sendto(data, (host, port))
-        resp, _ = s.recvfrom(65535)
-        s.close()
-        return resp.decode("utf-8", errors="replace")
+        try:
+            while True:
+                resp, _ = s.recvfrom(65535)
+                text = resp.decode("utf-8", errors="replace")
+                if not text.startswith("SIP/2.0 1"):
+                    return text
+        finally:
+            s.close()
 
 
 def send_sip_fire_and_forget(host, port, message_text, is_tcp):

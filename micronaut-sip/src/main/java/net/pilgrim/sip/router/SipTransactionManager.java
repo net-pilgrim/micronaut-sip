@@ -516,6 +516,10 @@ class SipTransactionManager {
             bye.getHeaders().set(SipHeaders.VIA,
                     "SIP/2.0/" + transport.name() + " " + host + ":" + port + ";branch=" + branch + ";rport");
 
+            for (String rr : origReq.getHeaders().getAll(SipHeaders.RECORD_ROUTE)) {
+                bye.getHeaders().add(SipHeaders.ROUTE, rr);
+            }
+
             LOG.info("Sending BYE for unacked INVITE Call-ID: {} to {}", origReq.getCallId(), targetUri);
             msgSender.sendRequest(bye);
         } catch (Exception e) {

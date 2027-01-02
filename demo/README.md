@@ -1,33 +1,26 @@
-# SIP Proxy & Application Stack Demo
+# SIP Proxy & Registered Microservices Demo (Docker Compose)
 
-This demo instruments a complete, production-style SIP environment running inside Docker:
+This demo runs a **Kamailio SIP Registrar & Edge Proxy** (`sip-proxy`) with 5 dedicated Micronaut SIP feature containers (**`netann`**, **`voiceai`**, **`vxml`**, **`mailbox`**, **`sgw`**) that automatically register their SIP AoRs on startup via `REGISTER` (RFC 3261 §10):
 
+```mermaid
+flowchart LR
+    Client["SIP Client / UAC<br/>(Linphone / test-*.py)"] -->|SIP UDP/TCP :5080| Proxy["Kamailio Registrar & Proxy<br/>demo-sip-proxy (:5080)"]
+
+    NetAnn["demo-netann (:5060)<br/>AoRs: annc, conf<br/>HTTP :8081 | RTP 40100-40120"] -.->|REGISTER| Proxy
+    VoiceAI["demo-voiceai (:5060)<br/>AoRs: ai, mrcp<br/>HTTP :8082 | MRCP :1554"] -.->|REGISTER| Proxy
+    VXML["demo-vxml (:5060)<br/>AoRs: vxml, dialog<br/>HTTP/WebRTC :8083"] -.->|REGISTER| Proxy
+    Mailbox["demo-mailbox (:5060)<br/>AoRs: mailbox, greeting, manage, portal<br/>HTTP :8084 | Volume /tmp/mailbox"] -.->|REGISTER| Proxy
+    SGW["demo-sgw (:5060)<br/>AoRs: sgw, tcap, scp-call, in-service<br/>HTTP :8085"] -.->|REGISTER| Proxy
+
+    Proxy -->|INVITE / in-dialog| NetAnn
+    Proxy -->|INVITE / in-dialog| VoiceAI
+    Proxy -->|INVITE / in-dialog| VXML
+    Proxy -->|INVITE / in-dialog| Mailbox
+    Proxy -->|INVITE / INFO / BYE| SGW
+    SGW -.->|Optional SCP TCAP/M3UA| Seagull["Seagull SCP<br/>(:5090 SIP / :2905 M3UA)"]
 ```
-+------------------------------------+
-|  SIP Client / UAC                  |
-|  (Linphone / test-call.py)         |
-+-----------------+------------------+
-                  |  SIP/2.0/TCP :5080
-                  v
-+-----------------+------------------+
-|  Edge SIP Proxy (Kamailio 6.0)     |
-|  Container: demo-sip-proxy         |
-|  - Max-Forwards & Sanity check     |
-|  - Record-Route insertion          |
-|  - In-dialog loose routing         |
-+-----------------+------------------+
-                  |  SIP/2.0/UDP or TCP -> 127.0.0.1:5066 (host network)
-                  v
-+-----------------+------------------+
-|  Unified Micronaut SIP App         |
-|  Container: demo-sip-app           |
-|  - AnnouncementController (NetAnn) |
-|  - EarlyMediaController            |
-|  - MailboxController (Voicemail)   |
-|  - CallController & VxmlController |
-|  - RegistrationController          |
-+------------------------------------+
-```
+
+All 5 feature containers reuse the single `net-pilgrim/sip-app:0.1.3` image built from [`app/Dockerfile`](app/Dockerfile), gated by per-service `@Requires` environment flags and `SipAutoRegistrar` (`SIP_REGISTRATION_ENABLED=true`).
 
 ---
 
@@ -35,143 +28,100 @@ This demo instruments a complete, production-style SIP environment running insid
 
 ### Start the Stack
 
-From this directory (`demo/`):
+From `demo/`:
 
 ```bash
-docker compose up -d
+docker compose up -d --build
 ```
 
-### Check Container Status & Health
+### Verify Containers & SIP Registrations
 
 ```bash
 # Check container status
 docker compose ps
 
-# Check HTTP management health endpoint
-curl http://localhost:8080/health
-# Returns: {"status":"UP"}
+# Inspect live SIP REGISTER bindings stored in Kamailio usrloc
+docker compose exec sip-proxy kamcmd ul.dump
 
-# View live proxy and application logs
-docker compose logs -f
+# Check per-service Micronaut health endpoints
+curl -s http://localhost:8081/health   # netann
+curl -s http://localhost:8082/health   # voiceai
+curl -s http://localhost:8083/health   # vxml (+ WebRTC UI at http://localhost:8083/webrtc)
+curl -s http://localhost:8084/health   # mailbox
+curl -s http://localhost:8085/health   # sgw
 ```
 
 ---
 
 ## 2. Testing with Linphone
 
-Linphone is already installed on the host. Because Linphone may already be bound to UDP port `5060` on the host, the Kamailio proxy is exposed on port **`5080`** (`0.0.0.0:5080`).
+The Kamailio proxy listens on **`0.0.0.0:5080`** (UDP & TCP) to avoid conflicting with local softphones on `5060`.
 
-### Method A: Direct Dialing (No Account Setup Required)
+| Service Container | Dial URI (via Kamailio `:5080`) | Expected Flow |
+| :--- | :--- | :--- |
+| **NetAnn (`netann`)** | `sip:annc@127.0.0.1:5080;play=tone:440,1000;transport=tcp` | Plays 440 Hz tone over RTP and hangs up (`play=` required per RFC 4240) |
+| **VoiceAI (`voiceai`)** | `sip:ai@127.0.0.1:5080;transport=tcp` | MRCPv2 TTS welcome prompt + speech recognition + reply |
+| **VoiceXML (`vxml`)** | `sip:vxml@127.0.0.1:5080;voicexml=classpath:vxml/sample_menu.vxml;transport=tcp` | Runs interactive VoiceXML IVR menu (DTMF via SIP INFO or RTP) |
+| **Voicemail (`mailbox`)** | `sip:mailbox@127.0.0.1:5080;transport=tcp` or `sip:alice+mailbox@127.0.0.1:5080;transport=tcp` | Plays greeting + beep, records voicemail (`#` save / `*` cancel) |
+| **SGW SCP Call (`sgw`)** | `sip:scp-call@127.0.0.1:5080;transport=tcp` | Triggers SCP `InitialDP` -> `302` redirect back to `annc` on `netann` |
 
-In Linphone's top search / dial bar, enter any of the following URIs and click **Call**:
-
-| Service | Dial URI | Expected Flow |
-|---|---|---|
-| **NetAnn Announcement** | `sip:annc@127.0.0.1:5080;play=tone:440,1000;transport=tcp` | Plays 440 Hz audio announcement via NetAnn and hangs up (`play=` is mandatory per RFC 4240) |
-| **SCP Announcement Call** | `sip:scp-call@127.0.0.1:5080;transport=tcp` | Triggers SCP InitialDP, receives PlayAnnouncement, redirects to NetAnn |
-| **Early Media Demo** | `sip:early-media@127.0.0.1:5080;transport=tcp` | Sends `183 Session Progress` with early media ringback before answer |
-| **Voicemail Mailbox** | `sip:mailbox@127.0.0.1:5080;transport=tcp` | Connects interactive voicemail greeting |
-| **General Call** | `sip:alice@127.0.0.1:5080;transport=tcp` | Sends `180 Ringing`, followed by `200 OK` answer |
-
-> **Note on Transport**: Modern SIP clients like Linphone seamlessly support TCP transport when `;transport=tcp` is specified.
+You can also register a Linphone SIP account against `127.0.0.1:5080` (Kamailio's `usrloc` registrar accepts user registrations alongside the backend service containers).
 
 ---
 
-### Method B: Configuring a Dedicated Account in Linphone
+## 3. Automated Test Scripts
 
-If you want to configure Linphone with the proxy as your outbound gateway:
-
-1. Open **Linphone Preferences** (Settings ➔ Accounts).
-2. Click **Add Account** (or **Use a SIP Account**).
-3. Fill in:
-   - **Username**: `linphone-user`
-   - **SIP Domain / Proxy**: `127.0.0.1:5080`
-   - **Transport**: `TCP`
-   - **Registration**: Enabled or disabled (both work; `RegistrationController` in `sip-app` accepts registrations).
-4. With this account active, you can simply dial short numbers/names directly: `annc`, `early-media`, `mailbox`, `alice`.
-
----
-
-## 3. Automated Test Script (`test-call.py`)
-
-A standalone Python test client [`test-call.py`](test-call.py) is included to verify end-to-end SIP signaling through the proxy:
+All test scripts default to the Kamailio proxy on **`127.0.0.1:5080`**:
 
 ```bash
-# Test RFC 4240 NetAnn announcement
+# 1. RFC 4240 NetAnn announcement (routes -> demo-netann)
 python3 demo/test-call.py annc
 
-# Test RFC 3960 Early Media (183 Session Progress -> 200 OK)
-python3 demo/test-call.py early-media
+# 2. VoiceXML IVR dialog (routes -> demo-vxml)
+python3 demo/test-call.py vxml
 
-# Test Interactive Voicemail Mailbox
-python3 demo/test-call.py mailbox
+# 3. MRCPv2 VoiceAI assistant (routes -> demo-voiceai)
+python3 demo/test-call.py ai
+python3 demo/test-mrcp.py --host 127.0.0.1 --port 1554
 
-# Test CallController (180 Ringing -> 200 OK)
-python3 demo/test-call.py alice
+# 4. Interactive Voicemail Mailbox — Save (#) and Cancel (*) flows (routes -> demo-mailbox)
+python3 demo/test-mailbox.py --transport tcp
+python3 demo/test-mailbox.py --mailbox-user alice+mailbox --mode save
 
-# Test Dummy Signalling Gateway (TCAP over SIP: INVITE TC_begin -> INFO tc_continue -> BYE tc_end)
+# 5. Signalling Gateway TCAP-over-SIP (routes -> demo-sgw)
 python3 demo/test-sgw.py --transport tcp
-```
-
-### Example Call Flow Output
-
-```text
-[*] Connecting TCP to 127.0.0.1:5080...
-[*] Sending INVITE over TCP to Proxy: 127.0.0.1:5080
-[*] Target URI: sip:early-media@127.0.0.1:5080
-
-[<] Received SIP message:
-SIP/2.0 100 trying -- your call is important to us (from Kamailio)
-
-[<] Received SIP message:
-SIP/2.0 183 Session Progress (from EarlyMediaController with SDP offer)
-Record-Route: <sip:127.0.0.1:5080;transport=tcp;ftag=...;lr=on>
-
-[<] Received SIP message:
-SIP/2.0 200 OK (from EarlyMediaController with 200 OK)
-Record-Route: <sip:127.0.0.1:5080;transport=tcp;ftag=...;lr=on>
-
-[+] Received 200 OK! Sending ACK back through Proxy...
-ACK sip:early-media@127.0.0.1:5080 SIP/2.0
-Route: <sip:127.0.0.1:5080;transport=tcp;ftag=...;lr=on>
-[+] ACK sent successfully.
+python3 demo/test-sgw.py --transport tcp --camel
 ```
 
 ---
 
 ## 4. Components & Configuration
 
-- **`docker-compose.yml`**: Defines `sip-proxy` (port `5080`), `sip-app` (port `5066`), and `seagull-scp` (port `5090` SIP / `2905` M3UA) using `network_mode: host`.
+- **`docker-compose.yml`**: Runs `sip-proxy` + `netann`, `voiceai`, `vxml`, `mailbox`, `sgw` on an isolated bridge network (`sip-net`), plus optional Seagull SCP simulators (`--profile scp`, `--profile m3ua`).
 - **`proxy/kamailio.cfg`**:
-  - `mf_process_maxfwd_header`: Enforces RFC 3261 §8.1.1.6 Max-Forwards validation and decrementing.
-  - `force_rport()`: Ensures RFC 3581 symmetric response routing.
-  - `record_route_preset("127.0.0.1:5080;transport=tcp|udp;lr=on")`: Injects routable Record-Route headers matching the inbound transport.
-  - `loose_route()`: Dispatches sequential requests (ACK, BYE, INFO) according to the route set.
-  - Forwarding: Routes initial dialogs (`$du = "sip:127.0.0.1:5066;transport=..."`) to the backend application.
-- **`app/Dockerfile`**: Multi-stage build compiling and containerizing the shaded `sip-app` fat JAR on Eclipse Temurin 25 JRE as non-root UID `10001`.
+  - Loads `usrloc.so` (`db_mode=0`, `use_domain=0`) and `registrar.so` to store `REGISTER` bindings from all backend containers and SIP clients.
+  - Uses `enable_double_rr=1` so external TCP clients seamlessly reach internal UDP service containers with RFC 3261 §16.4 loose routing for in-dialog `ACK`/`INFO`/`BYE`.
+  - Routes initial requests by `lookup("location")` into `$du` while preserving the caller's original `$ru` (keeping RFC 4240 `;play=...` / `;voicexml=...` parameters and `<owner>+mailbox` user parts intact).
+- **`app/Dockerfile`**: Multi-stage build packaging `sip-app-*-all.jar` on Eclipse Temurin 25 JRE with `libsctp1` as non-root UID `10001`.
 
 ---
 
-## 5. Testing the Dummy Signalling Gateway (TCAP over SIP)
-
-The `demo/test-sgw.py` script tests the Telecom Dummy Signalling Gateway controller in `sip-app` (`sip:sgw@...` / `sip:tcap@...`). It exchanges JSON and ASN.1 BER payloads across standard SIP dialogues.
-
-### Interaction Flow
+## 5. Signalling Gateway Sequence (TCAP over SIP)
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor Client as test-sgw.py
     participant Proxy as Kamailio Proxy (:5080)
-    participant SGW as SGW Controller (:5060)
+    participant SGW as demo-sgw (:5060)
 
     Client->>Proxy: INVITE sip:sgw@... (TC_begin, InitialDP or SRI-for-SM)
-    Proxy->>SGW: INVITE sip:sgw@... (Forwarded)
+    Proxy->>SGW: INVITE sip:sgw@... (via usrloc)
     SGW-->>Proxy: 100 Trying
     Proxy-->>Client: 100 Trying
     SGW->>Proxy: 200 OK (tc_continue, dtid assigned, ApplyCharging / IMSI)
     Proxy->>Client: 200 OK (Record-Route attached)
-    Client->>Proxy: ACK sip:sgw@...
+    Client->>Proxy: ACK sip:sgw@... (Route)
     Proxy->>SGW: ACK sip:sgw@...
 
     Client->>Proxy: INFO sip:sgw@... (tc_continue, playAndCollectUserInfo or PSI)
@@ -185,47 +135,27 @@ sequenceDiagram
     Proxy->>Client: 200 OK
 ```
 
-### Running the Test Client
-
-```bash
-# Test GSM MAP dialogue directly against sip-app (port 5060) or through proxy (port 5080)
-python3 demo/test-sgw.py --port 5060
-
-# Test CAMEL / INAP dialogue carrying ASN.1 BER encoded payloads
-python3 demo/test-sgw.py --port 5060 --camel
-
-# Test over TCP transport through the Kamailio edge proxy
-python3 demo/test-sgw.py --port 5080 --transport tcp --camel
-```
-
 ---
 
-## 6. VoiceXML-Driven TTS + Mailbox Demo (Save `#` vs Cancel `*`)
-
-The interactive mailbox is driven entirely by a W3C VoiceXML 2.1 document (`<record beep="true" ...>`). It synthesizes dynamic TTS prompts over RTP, emits a 1000 Hz lead-in beep, captures inbound voice audio, and dynamically branches based on the terminating DTMF key:
-
-- **Save Flow (`#`)**: Plays completion TTS prompt (*"Thank you, your message has been recorded. Goodbye."*), commits the audio recording to Object Storage (`<caller>/<timestamp>.wav`), and hangs up with BYE.
-- **Cancel Flow (`*`)**: Evaluates `<if cond="msg$.termchar == '*'">`, plays cancellation TTS prompt (*"Your message has been cancelled. Goodbye."*), **discards** the audio without saving, and hangs up with BYE.
-
-### VoiceXML Answering Machine Sequence
+## 6. VoiceXML Voicemail Sequence (Save `#` vs Cancel `*`)
 
 ```mermaid
 sequenceDiagram
     autonumber
     actor Caller as SIP Client (Linphone / test-mailbox.py)
     participant Proxy as Kamailio Proxy (:5080)
-    participant Mailbox as MailboxController (:5060)
+    participant Mailbox as demo-mailbox (:5060)
     participant Vxml as VoiceXML Interpreter
     participant Storage as Object Storage
 
     Caller->>Proxy: INVITE sip:mailbox@127.0.0.1:5080 (SDP offer)
-    Proxy->>Mailbox: INVITE sip:mailbox@...
+    Proxy->>Mailbox: INVITE sip:mailbox@... (via usrloc)
     Mailbox->>Proxy: 200 OK (SDP answer with RTP port)
     Proxy->>Caller: 200 OK (SDP answer)
-    Caller->>Proxy: ACK sip:mailbox@...
+    Caller->>Proxy: ACK (Route)
     Proxy->>Mailbox: ACK
 
-    Note over Mailbox,Vxml: VoiceXML FIA starts <form id="mailbox">
+    Note over Mailbox,Vxml: VoiceXML FIA starts form id="mailbox"
     Vxml->>Caller: RTP Outbound: TTS Prompt ("Please leave your message after the tone...")
     Vxml->>Caller: RTP Outbound: Beep (1000 Hz tone, 500 ms)
     Caller->>Mailbox: RTP Inbound: Voice audio packets
@@ -236,78 +166,40 @@ sequenceDiagram
         Mailbox-->>Proxy: 200 OK (X-Received-DTMF: #)
         Proxy-->>Caller: 200 OK
         Vxml->>Caller: RTP Outbound: TTS Prompt ("Thank you, your message has been recorded. Goodbye.")
-        Mailbox->>Storage: Store audio recording (<caller>/<timestamp>.wav)
+        Mailbox->>Storage: Store audio recording (caller/timestamp.wav)
     else User presses '*' (Cancel message)
         Caller->>Proxy: INFO (Signal=*)
         Proxy->>Mailbox: INFO (Signal=*)
         Mailbox-->>Proxy: 200 OK (X-Received-DTMF: *)
         Proxy-->>Caller: 200 OK
-        Note over Vxml: <if cond="msg$.termchar == '*'">
+        Note over Vxml: Branch if msg$.termchar == '*'
         Vxml->>Caller: RTP Outbound: TTS Prompt ("Your message has been cancelled. Goodbye.")
         Note over Mailbox: Audio recording DISCARDED (not stored)
     end
 
-    Mailbox->>Proxy: BYE (VoiceXML <exit/> reached)
+    Mailbox->>Proxy: BYE (VoiceXML exit reached, Route attached)
     Proxy->>Caller: BYE
     Caller->>Proxy: 200 OK
     Proxy->>Mailbox: 200 OK
-```
-
-### Running the Mailbox Demo Client (`test-mailbox.py`)
-
-A dedicated test and demo client [`test-mailbox.py`](test-mailbox.py) is included to exercise both the save and cancel flows:
-
-```bash
-# Run both Save (#) and Cancel (*) flows through the Kamailio proxy
-python3 demo/test-mailbox.py --transport tcp
-
-# Test specifically the save flow
-python3 demo/test-mailbox.py --mode save
-
-# Test specifically the cancellation flow
-python3 demo/test-mailbox.py --mode cancel
-
-# Test with a specific user mailbox (e.g. alice+mailbox)
-python3 demo/test-mailbox.py --mailbox-user alice+mailbox
 ```
 
 ---
 
 ## 7. Seagull Simulator SCP Testing (TCAP-over-SIP, M3UA & PlayAnnouncement)
 
-The demo environment includes integration with the Seagull simulator acting as an **SCP (Service Control Point)** using the container image `ghcr.io/net-pilgrim/seagull:sha-32b08b9`.
-
-### Starting the Seagull SCP Container
-
 ```bash
-# Start the Seagull SCP container via docker-compose
-docker compose -f demo/docker-compose.yml up -d seagull-scp
+# Start TCAP-over-SIP SCP simulator (port 5090) with PlayAnnouncement scenario
+SGW_SCP_ENABLED=true SGW_SCP_PROTOCOL=SIP SEAGULL_SIP_SCENARIO=scenario-scp-pa-sip.xml \
+  docker compose -f demo/docker-compose.yml --profile scp up -d
+
+# Start M3UA SIGTRAN SCP simulator (port 2905)
+SGW_SCP_ENABLED=true SGW_SCP_PROTOCOL=M3UA \
+  docker compose -f demo/docker-compose.yml --profile m3ua up -d
+
+# Protocol verification (TCAP-over-SIP and M3UA)
+python3 demo/test-scp.py --mode sip --scp-port 5090
+python3 demo/test-scp.py --mode m3ua --m3ua-port 2905
+
+# End-to-end SCP PlayAnnouncement call (sgw 302 -> sip-proxy -> netann RTP playback)
+python3 demo/test-scp-call.py --transport tcp
 ```
-
-### Running the Tests
-
-1. **Protocol Verification (`test-scp.py`)**:
-   Tests both TCAP over SIP (port `5090`) and M3UA SIGTRAN (port `2905`):
-   ```bash
-   # Test both SIP and M3UA
-   python3 demo/test-scp.py --mode both
-
-   # Test TCAP-over-SIP specifically
-   python3 demo/test-scp.py --mode sip --scp-port 5090
-
-   # Test M3UA SIGTRAN specifically
-   python3 demo/test-scp.py --mode m3ua --m3ua-port 2905
-   ```
-
-2. **SCP-Driven Voice Call with PlayAnnouncement (`test-scp-call.py`)**:
-   Executes an end-to-end voice call where the SCP instructs the gateway via `PlayAnnouncement` (PA), and the gateway connects the caller to NetAnn RTP audio streaming:
-   ```bash
-   # Run the SCP PlayAnnouncement call demo
-   python3 demo/test-scp-call.py
-
-   # Over TCP transport
-   python3 demo/test-scp-call.py --transport tcp
-   ```
-
-
-

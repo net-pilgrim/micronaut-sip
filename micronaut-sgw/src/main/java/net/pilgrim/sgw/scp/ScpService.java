@@ -93,9 +93,11 @@ public class ScpService {
                     ? M3uaClient.Transport.SCTP
                     : M3uaClient.Transport.TCP;
             M3uaClient newClient = new M3uaClient(config.getScpM3uaHost(), config.getScpM3uaPort(), trans, 1, 2, 147, 146);
+            long timeoutMs = config.getScpTimeoutMs() > 0 ? config.getScpTimeoutMs() : 3000L;
+            newClient.setTransactionTimeoutMs(timeoutMs);
 
             Schedulers.boundedElastic().schedule(() -> newClient.start()
-                    .orTimeout(3, TimeUnit.SECONDS)
+                    .orTimeout(timeoutMs, TimeUnit.MILLISECONDS)
                     .whenComplete((ignored, err) -> {
                         if (err != null) {
                             LOG.error("Failed to start M3UA client to {}: {}", key, err.getMessage());

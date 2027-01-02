@@ -67,3 +67,7 @@ spec:
       port: 8080
       targetPort: 8080
       protocol: TCP
+    - name: mrcp-tcp
+      port: 1554
+      targetPort: 1554
+      protocol: TCP

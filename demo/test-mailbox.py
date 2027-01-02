@@ -207,16 +207,23 @@ def run_single_mailbox_test(mode="save", host=DEFAULT_HOST, port=DEFAULT_PORT, t
     else:
         server_contact = raw_contact.split(";")[0]
 
-    record_route = headers.get("record-route")
-    if record_route:
-        server_record_routes.append(record_route)
+    for line in sip_buf[sip_buf.find("SIP/2.0 200 OK"):].split("\r\n\r\n", 1)[0].split("\r\n"):
+        if line.lower().startswith("record-route:"):
+            server_record_routes.append(line.split(":", 1)[1].strip())
 
     server_rtp_port = parse_sdp_audio_port(sdp_answer)
-    print(f"[+] Negotiated Server RTP destination: 127.0.0.1:{server_rtp_port}")
+    server_rtp_host = host
+    for line in sdp_answer.split("\r\n"):
+        if line.startswith("c=IN IP4 "):
+            candidate_ip = line.split()[-1].strip()
+            if candidate_ip and candidate_ip != "0.0.0.0":
+                server_rtp_host = candidate_ip
+            break
+    print(f"[+] Negotiated Server RTP destination: {server_rtp_host}:{server_rtp_port}")
 
     # 5. Send ACK to confirm dialog
     ack_branch = f"z9hG4bK-{str(uuid.uuid4())[:8]}"
-    route_header = f"Route: {server_record_routes[0]}\r\n" if server_record_routes else ""
+    route_header = "".join(f"Route: {rr}\r\n" for rr in reversed(server_record_routes))
     ack = (
         f"ACK {server_contact} SIP/2.0\r\n"
         f"Via: SIP/2.0/{via_proto} 127.0.0.1:{local_sip_port};branch={ack_branch};rport\r\n"
@@ -261,7 +268,7 @@ def run_single_mailbox_test(mode="save", host=DEFAULT_HOST, port=DEFAULT_PORT, t
     seq = 100
     timestamp = 160000
     ssrc = 0x98765432
-    server_rtp_addr = ("127.0.0.1", server_rtp_port if server_rtp_port else 40000)
+    server_rtp_addr = (server_rtp_host, server_rtp_port if server_rtp_port else 40000)
 
     for i in range(25):  # 25 frames * 20ms = 500ms of voice audio
         payload = generate_pcmu_voice_frame(i)
@@ -353,15 +360,21 @@ def run_single_mailbox_test(mode="save", host=DEFAULT_HOST, port=DEFAULT_PORT, t
         if "BYE" in sip_buf:
             bye_received = True
             print("[<] Received in-dialog BYE from server (VoiceXML <exit/> reached).")
-            # Send 200 OK to BYE
-            lines = sip_buf.split("\r\n")
+            # Send 200 OK to BYE (echoing server BYE's Via headers per RFC 3261 §8.2.6.2)
+            bye_part = sip_buf[sip_buf.rfind("BYE "):]
+            lines = bye_part.split("\r\n\r\n", 1)[0].split("\r\n")
             bye_cseq = "2 BYE"
+            bye_vias = []
             for l in lines:
-                if l.lower().startswith("cseq:") and "bye" in l.lower():
+                low = l.lower()
+                if low.startswith("cseq:") and "bye" in low:
                     bye_cseq = l.split(":", 1)[1].strip()
+                elif low.startswith("via:"):
+                    bye_vias.append(l)
+            via_block = "".join(f"{v}\r\n" for v in bye_vias) if bye_vias else f"Via: SIP/2.0/{via_proto} 127.0.0.1:{local_sip_port};branch=z9hG4bK-bye-ok\r\n"
             bye_200 = (
                 f"SIP/2.0 200 OK\r\n"
-                f"Via: SIP/2.0/{via_proto} 127.0.0.1:{local_sip_port};branch=z9hG4bK-bye-ok\r\n"
+                f"{via_block}"
                 f"From: {server_to_header}\r\n"
                 f"To: <sip:caller@{host}>;tag={from_tag}\r\n"
                 f"Call-ID: {call_id}\r\n"

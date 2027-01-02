@@ -170,11 +170,11 @@ public class MailboxRecordingService {
             return Collections.emptyList();
         }
         String cleanOwner = sanitizeKeyComponent(mailboxOwner.trim());
-        String ownerPrefix = cleanOwner + "/";
         String prefix = config.getStoragePrefix() != null ? config.getStoragePrefix().trim() : "";
         if (!prefix.isEmpty() && !prefix.endsWith("/")) {
-            ownerPrefix = prefix + ownerPrefix;
+            prefix = prefix + "/";
         }
+        String ownerPrefix = prefix + cleanOwner + "/";
 
         Set<String> allKeys = listMessages();
         List<VoicemailMessage> messages = new ArrayList<>();

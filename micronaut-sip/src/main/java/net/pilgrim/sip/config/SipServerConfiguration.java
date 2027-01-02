@@ -62,8 +62,10 @@ public class SipServerConfiguration {
     private long t2Ms = 4000;
     private long t4Ms = 5000;
     private long timerBDelayMs = 32000; // 64 * T1 (INVITE client transaction)
+    private boolean timerBExplicit = false;
     private long timerDDelayMs = 32000; // >= 32s (UDP INVITE client Completed wait)
     private long timerFDelayMs = 32000; // 64 * T1 (Non-INVITE client transaction)
+    private boolean timerFExplicit = false;
     private long timerHDelayMs = 32000; // 64 * T1 (UAS wait for ACK)
     private long timerJDelayMs = 32000; // 64 * T1 (UAS non-INVITE response replay cache)
     private long ringTimeoutMs = 180000; // 180s ring timeout (post-provisional alerting)
@@ -341,8 +343,12 @@ public class SipServerConfiguration {
 
     public void setRequestTimeoutMs(long requestTimeoutMs) {
         this.requestTimeoutMs = requestTimeoutMs;
-        this.timerBDelayMs = requestTimeoutMs;
-        this.timerFDelayMs = requestTimeoutMs;
+        if (!timerBExplicit) {
+            this.timerBDelayMs = requestTimeoutMs;
+        }
+        if (!timerFExplicit) {
+            this.timerFDelayMs = requestTimeoutMs;
+        }
     }
 
     public long getSessionTtlMs() {
@@ -584,11 +590,13 @@ public class SipServerConfiguration {
 
     public void setTimerBDelayMs(long timerBDelayMs) {
         this.timerBDelayMs = timerBDelayMs;
+        this.timerBExplicit = true;
     }
 
     @Property(name = "sip.server.timer.b-ms")
     public void setTimerBNestedDelayMs(long timerBDelayMs) {
         this.timerBDelayMs = timerBDelayMs;
+        this.timerBExplicit = true;
     }
 
     public long getTimerDDelayMs() {
@@ -610,11 +618,13 @@ public class SipServerConfiguration {
 
     public void setTimerFDelayMs(long timerFDelayMs) {
         this.timerFDelayMs = timerFDelayMs;
+        this.timerFExplicit = true;
     }
 
     @Property(name = "sip.server.timer.f-ms")
     public void setTimerFNestedDelayMs(long timerFDelayMs) {
         this.timerFDelayMs = timerFDelayMs;
+        this.timerFExplicit = true;
     }
 
     public long getTimerHDelayMs() {

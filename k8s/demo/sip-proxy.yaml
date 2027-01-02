@@ -1,0 +1,217 @@
+apiVersion: v1
+kind: Namespace
+metadata:
+  name: sip-system
+  labels:
+    app.kubernetes.io/part-of: micronaut-sip
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sip-proxy-config
+  namespace: sip-system
+data:
+  kamailio.cfg: |
+    #!KAMAILIO
+
+    debug=2
+    log_stderror=yes
+    children=4
+
+    listen=udp:0.0.0.0:5080
+    listen=tcp:0.0.0.0:5080
+
+    auto_aliases=yes
+    tcp_reuse_port=yes
+    tcp_connection_lifetime=3600
+
+    loadmodule "tm.so"
+    loadmodule "sl.so"
+    loadmodule "rr.so"
+    loadmodule "pv.so"
+    loadmodule "maxfwd.so"
+    loadmodule "usrloc.so"
+    loadmodule "registrar.so"
+    loadmodule "xlog.so"
+    loadmodule "sanity.so"
+    loadmodule "textops.so"
+    loadmodule "siputils.so"
+    loadmodule "ctl.so"
+    loadmodule "jsonrpcs.so"
+
+    modparam("usrloc", "db_mode", 0)
+    modparam("usrloc", "use_domain", 0)
+
+    modparam("registrar", "default_expires", 60)
+    modparam("registrar", "min_expires", 10)
+    modparam("registrar", "max_expires", 3600)
+
+    modparam("rr", "enable_full_lr", 1)
+    modparam("rr", "append_fromtag", 1)
+    modparam("rr", "enable_double_rr", 1)
+
+    request_route {
+        force_rport();
+
+        if (!mf_process_maxfwd_header("10")) {
+            sl_send_reply("483", "Too Many Hops");
+            exit;
+        }
+
+        if (!sanity_check("1511", "7")) {
+            exit;
+        }
+
+        if (is_method("OPTIONS") && $rU == $null) {
+            sl_send_reply("200", "Proxy Alive");
+            exit;
+        }
+
+        if (is_method("REGISTER")) {
+            xlog("L_INFO", "[REGISTRAR] REGISTER $tu from $si:$sp Contact=$ct Expires=$hdr(Expires)\n");
+            if (!save("location")) {
+                sl_reply_error();
+            }
+            exit;
+        }
+
+        if (is_method("CANCEL")) {
+            if (t_check_trans()) {
+                t_relay();
+            }
+            exit;
+        }
+
+        if (has_totag()) {
+            if (loose_route()) {
+                xlog("L_INFO", "[PROXY] In-dialog $rm from $si:$sp -> $ru (du=$du)\n");
+                if (!t_relay()) {
+                    sl_reply_error();
+                }
+                exit;
+            }
+            if (is_method("ACK")) {
+                if (t_check_trans()) {
+                    t_relay();
+                }
+                exit;
+            }
+            sl_send_reply("404", "Not Here");
+            exit;
+        }
+
+        if (is_method("INVITE|SUBSCRIBE|REFER")) {
+            record_route();
+        }
+
+        if ($rU == $null) {
+            sl_send_reply("404", "Address Incomplete");
+            exit;
+        }
+
+        $var(orig_ruri) = $ru;
+        $var(svc_user) = $rU;
+
+        if ($rU =~ "^[^+]+\+(mailbox|manage|portal|greeting)$") {
+            $var(svc_user) = $(rU{s.select,1,+});
+        }
+
+        if (lookup("location", "sip:$var(svc_user)@local")) {
+            if ($du == $null) {
+                $du = $ru;
+            }
+            $ru = $var(orig_ruri);
+            xlog("L_INFO", "[PROXY] Routing $rm $ru -> $du (matched AoR '$var(svc_user)')\n");
+            if (!t_relay()) {
+                sl_reply_error();
+            }
+            exit;
+        }
+
+        xlog("L_WARN", "[PROXY] No registered service or user for '$var(svc_user)' (R-URI: $var(orig_ruri))\n");
+        sl_send_reply("404", "Not Registered");
+        exit;
+    }
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sip-proxy
+  namespace: sip-system
+  labels:
+    app.kubernetes.io/name: sip-proxy
+    app.kubernetes.io/component: proxy
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sip-proxy
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sip-proxy
+        app.kubernetes.io/component: proxy
+    spec:
+      containers:
+        - name: kamailio
+          image: net-pilgrim/sip-proxy:0.1.3
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: sip-udp
+              containerPort: 5080
+              protocol: UDP
+            - name: sip-tcp
+              containerPort: 5080
+              protocol: TCP
+          readinessProbe:
+            tcpSocket:
+              port: sip-tcp
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            tcpSocket:
+              port: sip-tcp
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          volumeMounts:
+            - name: proxy-config
+              mountPath: /etc/kamailio/kamailio.cfg
+              subPath: kamailio.cfg
+              readOnly: true
+      volumes:
+        - name: proxy-config
+          configMap:
+            name: sip-proxy-config
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sip-proxy
+  namespace: sip-system
+  labels:
+    app.kubernetes.io/name: sip-proxy
+    app.kubernetes.io/component: proxy
+spec:
+  type: LoadBalancer
+  sessionAffinity: ClientIP
+  sessionAffinityConfig:
+    clientIP:
+      timeoutSeconds: 10800
+  selector:
+    app.kubernetes.io/name: sip-proxy
+  ports:
+    - name: sip-udp
+      port: 5080
+      targetPort: 5080
+      protocol: UDP
+    - name: sip-tcp
+      port: 5080
+      targetPort: 5080
+      protocol: TCP

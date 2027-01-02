@@ -92,8 +92,6 @@ try (SipRtpVxmlCall call = SipRtpVxmlCall.dial(sipClient, serverAddress, "classp
 
 ---
 
----
-
 ## Integrating Real ASR for Utterance Verification
 
 `expectHeard(...)` and `expectHeardFuzzy(...)` accept any `net.pilgrim.vxml.speech.AsrClient`, so you can verify rendered audio (in-process or G.711 wire-decoded) with either your existing MRCP/Mistral stack or any local/cloud Whisper-compatible HTTP server:

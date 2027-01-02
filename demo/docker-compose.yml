@@ -1,74 +1,174 @@
+x-sip-service: &sip-service
+  image: net-pilgrim/sip-app:0.1.3
+  build:
+    context: ..
+    dockerfile: demo/app/Dockerfile
+  restart: unless-stopped
+  networks:
+    - sip-net
+  depends_on:
+    - sip-proxy
+
+x-sip-common-env: &sip-common-env
+  SIP_SERVER_UDP_HOST: "0.0.0.0"
+  SIP_SERVER_UDP_PORT: "5060"
+  SIP_SERVER_TCP_HOST: "0.0.0.0"
+  SIP_SERVER_TCP_PORT: "5060"
+  SIP_REGISTRATION_ENABLED: "true"
+  SIP_REGISTRATION_REGISTRAR_URI: "sip:sip-proxy:5080"
+  SIP_REGISTRATION_DOMAIN: "sip.local"
+  SIP_REGISTRATION_TRANSPORT: "UDP"
+  SIP_REGISTRATION_EXPIRES_SECONDS: "60"
+  NETANN_ENABLED: "false"
+  NETANN_VXML_ENABLED: "false"
+  MAILBOX_ENABLED: "false"
+  SGW_ENABLED: "false"
+  VOICEAI_ENABLED: "false"
+  SIP_DEMO_CALL_ENABLED: "false"
+  MSML_ENABLED: "false"
+  WEBRTC_ENABLED: "false"
+  MRCP_SERVER_ENABLED: "false"
+  LOG_LEVEL: "${LOG_LEVEL:-INFO}"
+
 services:
-  # Edge SIP Proxy routing inbound traffic to backend sip-app
+  # Edge SIP Proxy & Registrar (Kamailio)
+  # Service containers register their AoRs here via SIP REGISTER; inspect with:
+  #   docker compose exec sip-proxy kamcmd ul.dump
   sip-proxy:
     build:
       context: ./proxy
       dockerfile: Dockerfile
+    image: net-pilgrim/sip-proxy:0.1.3
     container_name: demo-sip-proxy
     restart: unless-stopped
-    network_mode: host
-    volumes:
-      - ./proxy/kamailio.cfg:/etc/kamailio/kamailio.cfg:ro
-    depends_on:
-      - sip-app
+    networks:
+      - sip-net
+    ports:
+      - "5080:5080/udp"
+      - "5080:5080/tcp"
 
-  # Unified Micronaut SIP application hosting all controllers
-  sip-app:
-    build:
-      context: ..
-      dockerfile: demo/app/Dockerfile
-    container_name: demo-sip-app
-    restart: unless-stopped
-    network_mode: host
+  # 1. RFC 4240 NetAnn Announcement Media Server (registers: annc, conf)
+  netann:
+    <<: *sip-service
+    container_name: demo-netann
+    ports:
+      - "8081:8080"
+      - "40100-40120:40100-40120/udp"
     environment:
-      - SIP_SERVER_UDP_HOST=0.0.0.0
-      - SIP_SERVER_UDP_PORT=5066
-      - SIP_SERVER_TCP_HOST=0.0.0.0
-      - SIP_SERVER_TCP_PORT=5066
-      - SIP_SERVER_ADVERTISED_IP=127.0.0.1
-      - MRCP_SERVER_PORT=1554
-      - MRCP_SERVER_ENABLED=true
-      - RTP_PORT_RANGE_START=40000
-      - RTP_PORT_RANGE_END=40050
-      - SIP_RTP_PORT_RANGE_START=40000
-      - SIP_RTP_PORT_RANGE_END=40050
-      - MISTRAL_API_KEY=${MISTRAL_API_KEY:-}
-      - MISTRAL_AUDIO_API_KEY=${MISTRAL_AUDIO_API_KEY:-}
-      - JAVA_TOOL_OPTIONS=-Djava.net.preferIPv4Stack=true
-      - LOG_LEVEL=INFO
-      - SGW_SCP_ENABLED=${SGW_SCP_ENABLED:-false}
-      - SGW_SCP_PROTOCOL=${SGW_SCP_PROTOCOL:-M3UA}
-      - SGW_SCP_M3UA_HOST=${SGW_SCP_M3UA_HOST:-127.0.0.1}
-      - SGW_SCP_M3UA_PORT=${SGW_SCP_M3UA_PORT:-2905}
-      - SGW_SCP_M3UA_TRANSPORT=${SGW_SCP_M3UA_TRANSPORT:-SCTP}
+      <<: *sip-common-env
+      MICRONAUT_APPLICATION_NAME: "sip-netann"
+      NETANN_ENABLED: "true"
+      SIP_REGISTRATION_USERS: "annc,conf"
+      SIP_RTP_PORT_RANGE_START: "40100"
+      SIP_RTP_PORT_RANGE_END: "40120"
 
-  # Seagull Simulator acting as an SCP (TCAP over SIP, port 5090)
+  # 2. MRCPv2 VoiceAI Assistant (registers: ai, mrcp)
+  voiceai:
+    <<: *sip-service
+    container_name: demo-voiceai
+    ports:
+      - "8082:8080"
+      - "1554:1554/tcp"
+      - "40200-40220:40200-40220/udp"
+    environment:
+      <<: *sip-common-env
+      MICRONAUT_APPLICATION_NAME: "sip-voiceai"
+      VOICEAI_ENABLED: "true"
+      MRCP_SERVER_ENABLED: "true"
+      MRCP_SERVER_PORT: "1554"
+      SIP_REGISTRATION_USERS: "ai,mrcp"
+      SIP_RTP_PORT_RANGE_START: "40200"
+      SIP_RTP_PORT_RANGE_END: "40220"
+      MISTRAL_API_KEY: "${MISTRAL_API_KEY:-}"
+      MISTRAL_AUDIO_API_KEY: "${MISTRAL_AUDIO_API_KEY:-}"
+
+  # 3. VoiceXML 2.1/3.0 Dialog Server + WebRTC VXML Bridge (registers: vxml, dialog)
+  vxml:
+    <<: *sip-service
+    container_name: demo-vxml
+    ports:
+      - "8083:8080"
+      - "40300-40320:40300-40320/udp"
+    environment:
+      <<: *sip-common-env
+      MICRONAUT_APPLICATION_NAME: "sip-vxml"
+      NETANN_VXML_ENABLED: "true"
+      WEBRTC_ENABLED: "true"
+      SIP_REGISTRATION_USERS: "vxml,dialog"
+      SIP_RTP_PORT_RANGE_START: "40300"
+      SIP_RTP_PORT_RANGE_END: "40320"
+      MISTRAL_API_KEY: "${MISTRAL_API_KEY:-}"
+      MISTRAL_AUDIO_API_KEY: "${MISTRAL_AUDIO_API_KEY:-}"
+
+  # 4. VoiceXML Voicemail & Answering Machine (registers: mailbox, greeting, manage, portal)
+  mailbox:
+    <<: *sip-service
+    container_name: demo-mailbox
+    ports:
+      - "8084:8080"
+      - "40400-40420:40400-40420/udp"
+    volumes:
+      - mailbox-data:/tmp/mailbox
+    environment:
+      <<: *sip-common-env
+      MICRONAUT_APPLICATION_NAME: "sip-mailbox"
+      MAILBOX_ENABLED: "true"
+      MICRONAUT_OBJECT_STORAGE_LOCAL_DEFAULT_PATH: "/tmp/mailbox"
+      SIP_REGISTRATION_USERS: "mailbox,greeting,manage,portal"
+      SIP_RTP_PORT_RANGE_START: "40400"
+      SIP_RTP_PORT_RANGE_END: "40420"
+
+  # 5. Telecom Signalling Gateway - TCAP over SIP & M3UA (registers: sgw, tcap, scp-call, in-service)
+  sgw:
+    <<: *sip-service
+    container_name: demo-sgw
+    ports:
+      - "8085:8080"
+    environment:
+      <<: *sip-common-env
+      MICRONAUT_APPLICATION_NAME: "sip-sgw"
+      SGW_ENABLED: "true"
+      SGW_REDIRECT_TARGET: "${SGW_REDIRECT_TARGET:-127.0.0.1:5080}"
+      SGW_SCP_ENABLED: "${SGW_SCP_ENABLED:-false}"
+      SGW_SCP_PROTOCOL: "${SGW_SCP_PROTOCOL:-SIP}"
+      SGW_SCP_TARGET_URI: "${SGW_SCP_TARGET_URI:-sip:scp@seagull-scp:5090}"
+      SGW_SCP_M3UA_HOST: "${SGW_SCP_M3UA_HOST:-seagull-scp-m3ua}"
+      SGW_SCP_M3UA_PORT: "${SGW_SCP_M3UA_PORT:-2905}"
+      SGW_SCP_M3UA_TRANSPORT: "${SGW_SCP_M3UA_TRANSPORT:-SCTP}"
+      SIP_REGISTRATION_USERS: "sgw,tcap,scp-call,in-service"
+
+  # Optional SCP Simulator (TCAP over SIP on port 5090)
   seagull-scp:
     image: ghcr.io/net-pilgrim/seagull:sha-32b08b9
     container_name: demo-seagull-scp
+    profiles: ["scp"]
     restart: unless-stopped
-    network_mode: host
+    networks:
+      - sip-net
+    ports:
+      - "5090:5090/udp"
+      - "5090:5090/tcp"
     tty: true
     volumes:
       - ./seagull:/opt/seagull/scenario:ro
     working_dir: /opt/seagull/scenario
-    # Default scenario: TCAP over SIP (port 5090 — distinct from Kamailio's port 5080)
     command: [
       "-conf", "/opt/seagull/scenario/conf-sip.xml",
-      "-scen", "/opt/seagull/scenario/scenario-scp-sip.xml",
+      "-scen", "/opt/seagull/scenario/${SEAGULL_SIP_SCENARIO:-scenario-scp-sip.xml}",
       "-llevel", "ET"
     ]
-    depends_on:
-      - sip-app
 
-  # Seagull Simulator acting as an SS7/SIGTRAN SCP (M3UA over native SCTP, port 2905)
-  # Start with: SGW_SCP_ENABLED=true docker compose --profile m3ua up
+  # Optional SS7/SIGTRAN SCP Simulator (M3UA over SCTP on port 2905)
+  # Start with: SGW_SCP_ENABLED=true SGW_SCP_PROTOCOL=M3UA docker compose --profile m3ua up -d
   seagull-scp-m3ua:
     image: ghcr.io/net-pilgrim/seagull:sha-32b08b9
     container_name: demo-seagull-scp-m3ua
     profiles: ["m3ua"]
     restart: unless-stopped
-    network_mode: host
+    networks:
+      - sip-net
+    ports:
+      - "2905:2905/tcp"
     tty: true
     volumes:
       - ./seagull:/opt/seagull/scenario:ro
@@ -79,3 +179,10 @@ services:
       "-scen", "/opt/seagull/scenario/${SEAGULL_M3UA_SCENARIO:-scenario-scp-m3ua.xml}",
       "-llevel", "ET"
     ]
+
+networks:
+  sip-net:
+    driver: bridge
+
+volumes:
+  mailbox-data:

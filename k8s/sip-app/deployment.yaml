@@ -8,7 +8,7 @@ metadata:
     app.kubernetes.io/component: signaling
     app.kubernetes.io/part-of: micronaut-sip
 spec:
-  replicas: 2
+  replicas: 1
   # hostNetwork binds node ports 5060/8080/RTP directly; Recreate or maxSurge: 0 avoids port deadlock
   strategy:
     type: RollingUpdate
@@ -33,11 +33,13 @@ spec:
       dnsPolicy: ClusterFirstWithHostNet
       affinity:
         podAntiAffinity:
-          requiredDuringSchedulingIgnoredDuringExecution:
-            - labelSelector:
-                matchLabels:
-                  app.kubernetes.io/name: sip-app
-              topologyKey: kubernetes.io/hostname
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              podAffinityTerm:
+                labelSelector:
+                  matchLabels:
+                    app.kubernetes.io/name: sip-app
+                topologyKey: kubernetes.io/hostname
       securityContext:
         runAsNonRoot: true
         runAsUser: 10001
@@ -65,6 +67,10 @@ spec:
             - name: http-mgmt
               containerPort: 8080
               hostPort: 8080
+              protocol: TCP
+            - name: mrcp-tcp
+              containerPort: 1554
+              hostPort: 1554
               protocol: TCP
             - name: rtp-10000
               containerPort: 10000
@@ -141,7 +147,15 @@ spec:
             - name: config-volume
               mountPath: /home/app/config
               readOnly: true
+            - name: mailbox-storage
+              mountPath: /tmp/mailbox
+            - name: media-storage
+              mountPath: /tmp/media
       volumes:
         - name: config-volume
           configMap:
             name: sip-app-config
+        - name: mailbox-storage
+          emptyDir: {}
+        - name: media-storage
+          emptyDir: {}

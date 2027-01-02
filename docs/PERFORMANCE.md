@@ -78,12 +78,12 @@ xychart-beta
     line "GraalVM Native Image" [7, 11, 11, 10, 13, 10, 11, 10, 10, 11, 7]
 ```
 
-### 1-Hour Sustained Load & Concurrency Benchmark (`micronaut-netann`)
+### 1-Hour Sustained Load & Concurrency Benchmark (NetAnn in `sip-app`)
 
 A comprehensive **1-hour continuous stress and stability benchmark** was conducted on the RFC 4240 announcement media server application ([`sip-app`](../demo/sip-app/)) to evaluate real-time bidirectional media handling, session concurrency, memory stability, and RTP socket lifecycle management under heavy, continuous call arrival.
 
 #### Workload Profile
-- **Target Application**: `micronaut-netann` on `127.0.0.1:5060` (UDP/TCP SIP) and dynamic UDP ports `10000..20000` (RTP media)
+- **Target Application**: `sip-app` (NetAnn `AnnouncementController`) on `127.0.0.1:5080` (UDP/TCP SIP) and dynamic UDP ports `10000..20000` (RTP media)
 - **Call Arrival Rate ($\lambda$)**: **50.0 calls/second** continuously sustained over 3,600 seconds
 - **Audio Announcement Duration ($D$)**: **2.0 seconds** per call (`play=builtin:tone:440,2000;duration=2000`, 100 PCM-16 frames @ 20ms)
 - **Active Session Concurrency ($C = \lambda \times D$)**: **~100 concurrent active calls** sustained continuously (average: **98.8**, peak: **102**)
@@ -168,17 +168,17 @@ java -jar demo/sip-app/build/libs/sip-app-0.1.3-all.jar
 # or via Gradle:
 ./gradlew :sip-app:run
 
-# 2. Run clean baseline load test (500 calls at 50 cps)
-sipp 127.0.0.1:5060 -sn uac -p 5080 -m 500 -r 50 -d 0 -trace_screen -trace_stat
+# 2. Run clean baseline load test (500 calls at 50 cps; sip-app listens on 5080 by default)
+sipp 127.0.0.1:5080 -sn uac -p 5090 -m 500 -r 50 -d 0 -trace_screen -trace_stat
 
 # 3. Run high-throughput burst load test (1,000 calls at 200 cps)
-sipp 127.0.0.1:5060 -sn uac -p 5080 -m 1000 -r 200 -d 0 -trace_screen -trace_stat
+sipp 127.0.0.1:5080 -sn uac -p 5090 -m 1000 -r 200 -d 0 -trace_screen -trace_stat
 
 # 4. Run 5-minute sustained SIPp load test (15,000 calls at 50 cps)
-sipp 127.0.0.1:5060 -sn uac -p 5080 -m 15000 -r 50 -d 0 -trace_screen -trace_stat
+sipp 127.0.0.1:5080 -sn uac -p 5090 -m 15000 -r 50 -d 0 -trace_screen -trace_stat
 ```
 
-#### RFC 4240 NetAnn 1-Hour Performance Benchmark (`micronaut-netann`)
+#### RFC 4240 NetAnn 1-Hour Performance Benchmark (`sip-app`)
 ```bash
 # 1. Build application distribution
 ./gradlew :sip-app:installDist
@@ -253,7 +253,7 @@ The full interactive VoiceXML Voicemail application ([`MailboxController`](../de
 3. **Automated Reproduction**:
    - The test can be executed repeatedly via Gradle:
      ```bash
-     ./gradlew -p sip :sip-app:test --tests "net.pilgrim.mailbox.MailboxIntegrationTest.testHundredConcurrentVoicemailCalls"
+     ./gradlew :sip-app:test --tests "net.pilgrim.mailbox.MailboxIntegrationTest.testHundredConcurrentVoicemailCalls"
      ```
 
 

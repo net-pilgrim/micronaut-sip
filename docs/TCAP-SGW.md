@@ -224,21 +224,21 @@ sequenceDiagram
 In `demo/sip-app/src/main/resources/application.properties`:
 
 ```properties
-# Dummy Signalling Gateway (SGW) Configuration
+# Signalling Gateway (SGW) Configuration
 sgw.enabled=true
 sgw.default-application-context=dummy-map-v3
-sgw.default-dialogue-timeout-ms=30000
-sgw.echo-unmapped-operations=true
-sgw.require-dialogue-portion=false
-sgw.auto-respond-200-on-info=true
-sgw.server-info-enabled=true
+sgw.dialogue-ttl-seconds=300
+sgw.delivery-mode=BOTH
+sgw.serialization-format=FULL_JSON
+# Optional proxy host:port for 302 redirects when SGW and NetAnn run in separate containers
+# sgw.redirect-target=127.0.0.1:5080
 ```
 
 ---
 
 ## 9. Running the Test Client
 
-Use the included test script `demo/test-sgw.py`:
+Use the included test script `demo/test-sgw.py` (defaults to port `5080`, matching both Kamailio proxy and standalone `sip-app`):
 
 ```bash
 # Test GSM MAP flow (sendRoutingInfoForSM -> provideSubscriberInfo -> BYE)
@@ -247,8 +247,8 @@ python3 demo/test-sgw.py
 # Test CAMEL / INAP flow with ASN.1 BER (initialDP -> playAndCollectUserInfo -> BYE)
 python3 demo/test-sgw.py --camel
 
-# Test over TCP transport
-python3 demo/test-sgw.py --transport tcp --camel
+# Test over TCP transport through Kamailio proxy
+python3 demo/test-sgw.py --port 5080 --transport tcp --camel
 ```
 
 ---
@@ -260,7 +260,7 @@ The Signalling Gateway supports interworking with an external **Seagull** simula
 ### Supported Protocol Modes
 
 1. **TCAP over SIP (`ScpSipClient`)**:
-   - The Gateway sends an `INVITE` with JSON / BER `TC_begin` carrying `InitialDP` to Seagull on port `5080`.
+   - The Gateway sends an `INVITE` with JSON / BER `TC_begin` carrying `InitialDP` to Seagull on port `5090`.
    - Seagull responds with `200 OK` carrying `tc_continue` and CAMEL `connect` or `playAnnouncement`.
 2. **M3UA / SS7 SIGTRAN (`M3uaClient`)**:
    - RFC 4666 M3UA layer over SCTP (or TCP) on port `2905`.
@@ -275,7 +275,7 @@ In `demo/sip-app/src/main/resources/application.properties`:
 # External SCP (Seagull) Settings
 sgw.scp-enabled=true
 sgw.scp-protocol=SIP         # SIP or M3UA
-sgw.scp-target-uri=sip:scp@127.0.0.1:5080
+sgw.scp-target-uri=sip:scp@127.0.0.1:5090
 sgw.scp-m3ua-host=127.0.0.1
 sgw.scp-m3ua-port=2905
 sgw.scp-m3ua-transport=TCP    # TCP or SCTP
@@ -283,11 +283,11 @@ sgw.scp-service-key=1
 sgw.scp-timeout-ms=3000
 ```
 
-### Running the Seagull SCP Container
+### Running the Seagull SCP Containers
 
 ```bash
-# Start via docker-compose
-docker compose -f demo/docker-compose.yml up -d seagull-scp
+# Start TCAP-over-SIP and M3UA Seagull SCP simulators via docker-compose
+docker compose -f demo/docker-compose.yml --profile scp --profile m3ua up -d seagull-scp seagull-scp-m3ua
 
 # Run the test verification script
 python3 demo/test-scp.py --mode both
@@ -322,11 +322,11 @@ sequenceDiagram
     SCP-->>SGW: TC_continue [PlayAnnouncement (msgId=101, text="Welcome...")]
 
     Note over SGW, Caller: 3. Gateway drives call to Announcement
-    SGW->>Caller: 302 Moved Temporarily<br/>Contact: <sip:annc@gateway:port;play=classpath:prompts/welcome.wav><br/>X-SCP-Action: PlayAnnouncement
+    SGW->>Caller: 302 Moved Temporarily<br/>Contact: sip:annc@gateway:port#59;play=classpath:prompts/welcome.wav<br/>X-SCP-Action: PlayAnnouncement
     Caller->>SGW: ACK sip:scp-call@gateway
 
     Note over Caller, NetAnn: 4. Caller connects to NetAnn Announcement
-    Caller->>NetAnn: INVITE sip:annc@gateway:port;play=classpath:prompts/welcome.wav (SDP Offer)
+    Caller->>NetAnn: INVITE sip:annc@gateway:port#59;play=classpath:prompts/welcome.wav (SDP Offer)
     NetAnn-->>Caller: 100 Trying
     NetAnn->>Caller: 200 OK (SDP Answer: audio 40000 RTP/AVP 0)
     Caller->>NetAnn: ACK sip:annc@gateway:port

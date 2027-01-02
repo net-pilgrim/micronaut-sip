@@ -217,20 +217,20 @@ sequenceDiagram
     actor Agent as Specialist Agent
 
     Caller->>CCXML: SIP INVITE (connection.alerting)
-    CCXML->>Caller: <accept> (SIP 200 OK)
-    CCXML->>VXML: <dialogstart src="menu.vxml">
+    CCXML->>Caller: accept (SIP 200 OK)
+    CCXML->>VXML: dialogstart src="menu.vxml"
     VXML->>Caller: Plays "Welcome. Press 1 for Specialist"
     Caller->>VXML: DTMF '1'
-    VXML->>CCXML: <exit namelist="target"/> (dialog.exit, target="specialist")
-    CCXML->>Agent: <createcall dest="sip:agent@pbx">
+    VXML->>CCXML: exit namelist="target" (dialog.exit, target="specialist")
+    CCXML->>Agent: createcall dest="sip:agent@pbx"
     Agent-->>CCXML: SIP 180 Ringing (connection.progressing)
     alt Agent Answers (200 OK)
         Agent->>CCXML: SIP 200 OK (connection.connected)
-        CCXML->>CCXML: <join id1="caller" id2="agent" duplex="full"/>
-        Caller<--Audio-->Agent: Conversing
+        CCXML->>CCXML: join id1="caller" id2="agent" duplex="full"
+        Caller<<-->>Agent: Two-Way Audio (Conversing)
     else Agent Busy or No-Answer
         Agent->>CCXML: SIP 486 Busy / 408 Timeout (connection.failed)
-        CCXML->>VXML: <dialogstart src="busy_fallback.vxml">
+        CCXML->>VXML: dialogstart src="busy_fallback.vxml"
         VXML->>Caller: "Specialists are busy. Please leave a message."
     end
 ```
@@ -247,23 +247,23 @@ sequenceDiagram
     participant VXML as VoiceXML Auth
     participant MSML as MSML Conference Mixer
 
-    CCXML->>MSML: <createconference confname="exec_board">
+    CCXML->>MSML: createconference confname="exec_board"
     MSML-->>CCXML: conference.created (confId="conf_101")
-    
+
     Caller1->>CCXML: SIP INVITE (connection.alerting)
-    CCXML->>Caller1: <accept>
-    CCXML->>VXML: <dialogstart src="auth_pin.vxml">
+    CCXML->>Caller1: accept
+    CCXML->>VXML: dialogstart src="auth_pin.vxml"
     Caller1->>VXML: DTMF PIN "1234#"
     VXML-->>CCXML: dialog.exit (pin_valid=true)
-    CCXML->>MSML: <join id1="caller1" id2="conf_101" duplex="full"/>
-    
+    CCXML->>MSML: join id1="caller1" id2="conf_101" duplex="full"
+
     Caller2->>CCXML: SIP INVITE (connection.alerting)
-    CCXML->>Caller2: <accept>
-    CCXML->>VXML: <dialogstart src="auth_pin.vxml">
+    CCXML->>Caller2: accept
+    CCXML->>VXML: dialogstart src="auth_pin.vxml"
     Caller2->>VXML: DTMF PIN "1234#"
     VXML-->>CCXML: dialog.exit (pin_valid=true)
-    CCXML->>MSML: <join id1="caller2" id2="conf_101" duplex="full"/>
-    Caller1<--Audio Mixer-->Caller2: Both in Conference Room 101
+    CCXML->>MSML: join id1="caller2" id2="conf_101" duplex="full"
+    Caller1<<-->>Caller2: Audio Mixer (Both in Conference Room 101)
 ```
 
 ### Scenario 3: Whisper Coaching / Supervisor Monitoring (`duplex="half"`)
@@ -278,11 +278,11 @@ sequenceDiagram
     participant CCXML as CCXML Session
     participant Media as Audio Router / Mixer
 
-    Customer<--Two-Way Call-->Agent: Active Call Leg
+    Customer<<-->>Agent: Two-Way Active Call Leg
     Supervisor->>CCXML: Dial into Coaching Bridge
-    CCXML->>Media: <join id1="sup" id2="agent" duplex="half"/>
-    CCXML->>Media: <join id1="agent" id2="sup" duplex="half"/>
-    CCXML->>Media: <join id1="customer" id2="sup" duplex="half"/>
+    CCXML->>Media: join id1="sup" id2="agent" duplex="half"
+    CCXML->>Media: join id1="agent" id2="sup" duplex="half"
+    CCXML->>Media: join id1="customer" id2="sup" duplex="half"
     Note over Customer,Supervisor: Customer hears: Agent only.<br/>Agent hears: Customer + Supervisor.<br/>Supervisor hears: Customer + Agent.
 ```
 
@@ -291,7 +291,9 @@ sequenceDiagram
 
 ---
 
-## 6. Implementation Plan for `micronaut-ccxml`
+## 6. Implemented Architecture of `micronaut-ccxml`
+
+The `:micronaut-ccxml` module is implemented in [`micronaut-ccxml/`](../micronaut-ccxml/) with the following components:
 
 1. **Gradle Integration**: Add `:micronaut-ccxml` to `settings.gradle` and define `micronaut-ccxml/build.gradle`.
 2. **AST Model (`net.pilgrim.ccxml.ast`)**:

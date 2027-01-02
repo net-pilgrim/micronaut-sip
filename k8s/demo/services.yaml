@@ -1,0 +1,497 @@
+# Shared defaults for all 5 registered SIP microservice pods (netann, voiceai, vxml, mailbox, sgw).
+# Each Deployment overrides its single enabled service flag and SIP_REGISTRATION_USERS list.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: sip-services-common
+  namespace: sip-system
+data:
+  SIP_SERVER_UDP_HOST: "0.0.0.0"
+  SIP_SERVER_UDP_PORT: "5060"
+  SIP_SERVER_TCP_HOST: "0.0.0.0"
+  SIP_SERVER_TCP_PORT: "5060"
+  SIP_REGISTRATION_ENABLED: "true"
+  SIP_REGISTRATION_REGISTRAR_URI: "sip:sip-proxy.sip-system.svc.cluster.local:5080"
+  SIP_REGISTRATION_DOMAIN: "sip.local"
+  SIP_REGISTRATION_TRANSPORT: "UDP"
+  SIP_REGISTRATION_EXPIRES_SECONDS: "60"
+  SIP_RTP_PORT_RANGE_START: "40000"
+  SIP_RTP_PORT_RANGE_END: "40100"
+  NETANN_ENABLED: "false"
+  NETANN_VXML_ENABLED: "false"
+  MAILBOX_ENABLED: "false"
+  SGW_ENABLED: "false"
+  VOICEAI_ENABLED: "false"
+  SIP_DEMO_CALL_ENABLED: "false"
+  MSML_ENABLED: "false"
+  WEBRTC_ENABLED: "false"
+  MRCP_SERVER_ENABLED: "false"
+  ENDPOINTS_HEALTH_ENABLED: "true"
+  ENDPOINTS_HEALTH_SENSITIVE: "false"
+  ENDPOINTS_HEALTH_DETAILS_VISIBLE: "ANONYMOUS"
+  ENDPOINTS_PROMETHEUS_ENABLED: "true"
+  ENDPOINTS_PROMETHEUS_SENSITIVE: "false"
+  PROV_STORAGE_SAFE_ROOT_PATH: "/tmp/media"
+---
+# 1. RFC 4240 NetAnn Announcement Media Server (registers: annc, conf)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sip-netann
+  namespace: sip-system
+  labels:
+    app.kubernetes.io/name: sip-netann
+    app.kubernetes.io/component: media-netann
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sip-netann
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sip-netann
+        app.kubernetes.io/component: media-netann
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/prometheus"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: netann
+          image: net-pilgrim/sip-app:0.1.3
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: sip-udp
+              containerPort: 5060
+              protocol: UDP
+            - name: sip-tcp
+              containerPort: 5060
+              protocol: TCP
+            - name: http-mgmt
+              containerPort: 8080
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: sip-services-common
+          env:
+            - name: MICRONAUT_APPLICATION_NAME
+              value: "sip-netann"
+            - name: SIP_SERVER_ADVERTISED_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: NETANN_ENABLED
+              value: "true"
+            - name: SIP_REGISTRATION_USERS
+              value: "annc,conf"
+          readinessProbe:
+            httpGet:
+              path: /health/readiness
+              port: http-mgmt
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health/liveness
+              port: http-mgmt
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 150m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+---
+# 2. MRCPv2 VoiceAI Assistant (registers: ai, mrcp)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sip-voiceai
+  namespace: sip-system
+  labels:
+    app.kubernetes.io/name: sip-voiceai
+    app.kubernetes.io/component: voiceai
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sip-voiceai
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sip-voiceai
+        app.kubernetes.io/component: voiceai
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/prometheus"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: voiceai
+          image: net-pilgrim/sip-app:0.1.3
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: sip-udp
+              containerPort: 5060
+              protocol: UDP
+            - name: sip-tcp
+              containerPort: 5060
+              protocol: TCP
+            - name: mrcp-tcp
+              containerPort: 1554
+              protocol: TCP
+            - name: http-mgmt
+              containerPort: 8080
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: sip-services-common
+          env:
+            - name: MICRONAUT_APPLICATION_NAME
+              value: "sip-voiceai"
+            - name: SIP_SERVER_ADVERTISED_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: VOICEAI_ENABLED
+              value: "true"
+            - name: MRCP_SERVER_ENABLED
+              value: "true"
+            - name: MRCP_SERVER_PORT
+              value: "1554"
+            - name: SIP_REGISTRATION_USERS
+              value: "ai,mrcp"
+          readinessProbe:
+            httpGet:
+              path: /health/readiness
+              port: http-mgmt
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health/liveness
+              port: http-mgmt
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 150m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sip-voiceai-mrcp
+  namespace: sip-system
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: sip-voiceai
+  ports:
+    - name: mrcp-tcp
+      port: 1554
+      targetPort: 1554
+      protocol: TCP
+    - name: http-mgmt
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
+---
+# 3. VoiceXML 2.1/3.0 Dialog Server + WebRTC VXML Bridge (registers: vxml, dialog)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sip-vxml
+  namespace: sip-system
+  labels:
+    app.kubernetes.io/name: sip-vxml
+    app.kubernetes.io/component: vxml
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sip-vxml
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sip-vxml
+        app.kubernetes.io/component: vxml
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/prometheus"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: vxml
+          image: net-pilgrim/sip-app:0.1.3
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: sip-udp
+              containerPort: 5060
+              protocol: UDP
+            - name: sip-tcp
+              containerPort: 5060
+              protocol: TCP
+            - name: http-mgmt
+              containerPort: 8080
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: sip-services-common
+          env:
+            - name: MICRONAUT_APPLICATION_NAME
+              value: "sip-vxml"
+            - name: SIP_SERVER_ADVERTISED_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: NETANN_VXML_ENABLED
+              value: "true"
+            - name: WEBRTC_ENABLED
+              value: "true"
+            - name: SIP_REGISTRATION_USERS
+              value: "vxml,dialog"
+          readinessProbe:
+            httpGet:
+              path: /health/readiness
+              port: http-mgmt
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health/liveness
+              port: http-mgmt
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 150m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: sip-vxml-http
+  namespace: sip-system
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: sip-vxml
+  ports:
+    - name: http
+      port: 8080
+      targetPort: 8080
+      protocol: TCP
+---
+# 4. VoiceXML Voicemail & Answering Machine (registers: mailbox, greeting, manage, portal)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sip-mailbox
+  namespace: sip-system
+  labels:
+    app.kubernetes.io/name: sip-mailbox
+    app.kubernetes.io/component: mailbox
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sip-mailbox
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sip-mailbox
+        app.kubernetes.io/component: mailbox
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/prometheus"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: mailbox
+          image: net-pilgrim/sip-app:0.1.3
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: sip-udp
+              containerPort: 5060
+              protocol: UDP
+            - name: sip-tcp
+              containerPort: 5060
+              protocol: TCP
+            - name: http-mgmt
+              containerPort: 8080
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: sip-services-common
+          env:
+            - name: MICRONAUT_APPLICATION_NAME
+              value: "sip-mailbox"
+            - name: SIP_SERVER_ADVERTISED_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: MAILBOX_ENABLED
+              value: "true"
+            - name: MICRONAUT_OBJECT_STORAGE_LOCAL_DEFAULT_PATH
+              value: "/tmp/mailbox"
+            - name: SIP_REGISTRATION_USERS
+              value: "mailbox,greeting,manage,portal"
+          readinessProbe:
+            httpGet:
+              path: /health/readiness
+              port: http-mgmt
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health/liveness
+              port: http-mgmt
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 150m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi
+          volumeMounts:
+            - name: mailbox-storage
+              mountPath: /tmp/mailbox
+            - name: media-storage
+              mountPath: /tmp/media
+      volumes:
+        # Swap for a PersistentVolumeClaim or S3/GCS Object Storage in production
+        - name: mailbox-storage
+          emptyDir: {}
+        - name: media-storage
+          emptyDir: {}
+---
+# 5. Telecom Signalling Gateway - TCAP over SIP & M3UA (registers: sgw, tcap, scp-call, in-service)
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: sip-sgw
+  namespace: sip-system
+  labels:
+    app.kubernetes.io/name: sip-sgw
+    app.kubernetes.io/component: sgw
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: sip-sgw
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: sip-sgw
+        app.kubernetes.io/component: sgw
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8080"
+        prometheus.io/path: "/prometheus"
+    spec:
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      containers:
+        - name: sgw
+          image: net-pilgrim/sip-app:0.1.3
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: sip-udp
+              containerPort: 5060
+              protocol: UDP
+            - name: sip-tcp
+              containerPort: 5060
+              protocol: TCP
+            - name: http-mgmt
+              containerPort: 8080
+              protocol: TCP
+          envFrom:
+            - configMapRef:
+                name: sip-services-common
+          env:
+            - name: MICRONAUT_APPLICATION_NAME
+              value: "sip-sgw"
+            - name: SIP_SERVER_ADVERTISED_IP
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+            - name: SGW_ENABLED
+              value: "true"
+            - name: SGW_REDIRECT_TARGET
+              value: "sip-proxy.sip-system.svc.cluster.local:5080"
+            - name: SIP_REGISTRATION_USERS
+              value: "sgw,tcap,scp-call,in-service"
+          readinessProbe:
+            httpGet:
+              path: /health/readiness
+              port: http-mgmt
+            initialDelaySeconds: 5
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health/liveness
+              port: http-mgmt
+            initialDelaySeconds: 10
+            periodSeconds: 10
+          resources:
+            requests:
+              cpu: 150m
+              memory: 192Mi
+            limits:
+              cpu: 500m
+              memory: 384Mi

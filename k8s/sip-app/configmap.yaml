@@ -57,8 +57,9 @@ data:
     sip.rtp.port-range-start=10000
     sip.rtp.port-range-end=20000
 
-    # Writable storage path for non-root container (UID 10001)
+    # Writable storage paths for non-root container (UID 10001)
     micronaut.object-storage.local.default.path=/tmp/mailbox
+    prov.storage.safe-root-path=/tmp/media
     
     # Micronaut Management & Metrics
     endpoints.health.enabled=true

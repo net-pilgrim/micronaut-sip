@@ -1,5 +1,6 @@
 package net.pilgrim.controller;
 
+import io.micronaut.context.annotation.Requires;
 import io.micronaut.core.annotation.Nullable;
 import jakarta.inject.Inject;
 import net.pilgrim.sip.annotation.OnInvite;
@@ -35,6 +36,7 @@ import java.util.function.Predicate;
  * negotiating SDP answer via 183 Session Progress and streaming in-band
  * audible ringback tone over RTP during the provisional EARLY dialog state.
  */
+@Requires(property = "sip.demo.call.enabled", notEquals = "false", defaultValue = "true")
 @SipController
 public class EarlyMediaController extends BaseSipController {
 

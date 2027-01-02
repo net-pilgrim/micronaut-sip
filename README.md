@@ -82,6 +82,7 @@ Measured mean call latency was approximately 52 ms for both builds when run with
    - **RFC 3263 DNS Location Overloads**:
      - `send(request)`: resolves target host and transport automatically via NAPTR -> SRV -> A/AAAA lookups.
      - `sendWithProvisional(request)`: reactive stream with DNS location resolution.
+   - `sendRegister(...)`: Sends RFC 3261 §10 `REGISTER` requests; paired with [`SipAutoRegistrar`](micronaut-sip/src/main/java/net/pilgrim/sip/client/SipAutoRegistrar.java) (`sip.registration.enabled=true`) for automatic service AoR registration, periodic refresh, and graceful `Expires: 0` deregistration on shutdown.
    - `sendAck(...)`: Sends an RFC 3261-compliant ACK over UDP, TCP, or TLS (`sendAckTls`), with optional SDP payload support for late-offer/answer call flows.
    - `sendPrack(...)`: Sends an RFC 3262-compliant PRACK acknowledging reliable provisional responses.
    - `sendBye(...)`: Terminates active calls over UDP, TCP, or TLS.
@@ -171,8 +172,12 @@ Measured mean call latency was approximately 52 ms for both builds when run with
       - [`SlowCallController`](demo/sip-app/src/main/java/net/pilgrim/controller/SlowCallController.java): High-latency callee scenarios verifying non-blocking auto 100 Trying emission.
       - [`RegistrationController`](demo/sip-app/src/main/java/net/pilgrim/controller/RegistrationController.java): RFC 3261 Section 10 SIP endpoint registrations.
       - [`DtmfController`](demo/sip-app/src/main/java/net/pilgrim/controller/DtmfController.java): RFC 3428 instant MESSAGE and RFC 2976 / RFC 6086 INFO DTMF relay signaling.
-      - [`SignallingGatewayController`](demo/sip-app/src/main/java/net/pilgrim/sgw/controller/SignallingGatewayController.java) *(prototype/experimental)*: Telecom Signalling Gateway (SGW) supporting both TCAP over SIP (`sip:sgw@...`, `sip:tcap@...`) and RFC 4666 M3UA (SS7 SIGTRAN). Supports external SCP interworking with the Seagull simulator (`ghcr.io/net-pilgrim/seagull:sha-32b08b9`), voice call interworking driven by SCP `PlayAnnouncement` instructions (`sip:scp-call@...`), and ITU-T Q.773 / Q.713 ASN.1 BER encoding for CAMEL/INAP operations (`InitialDP`, `Connect`, `ApplyCharging`, `PlayAnnouncement`, `PromptAndCollectUserInformation`, `ReleaseCall`).
+      - [`MrcpVoiceAssistantController`](demo/sip-app/src/main/java/net/pilgrim/controller/MrcpVoiceAssistantController.java): Interactive VoiceAI assistant (`sip:ai@...`, `sip:mrcp@...`) using MRCPv2 TTS/ASR (`:micronaut-mrcp`).
+      - [`WebRtcController`](demo/sip-app/src/main/java/net/pilgrim/webrtc/WebRtcController.java) & [`WebRtcSignalController`](demo/sip-app/src/main/java/net/pilgrim/webrtc/WebRtcSignalController.java): Browser WebRTC-to-VoiceXML bridge (`/webrtc`).
+      - [`SignallingGatewayController`](micronaut-sgw/src/main/java/net/pilgrim/sgw/controller/SignallingGatewayController.java) *(from `:micronaut-sgw`, prototype/experimental)*: Telecom Signalling Gateway (SGW) supporting both TCAP over SIP (`sip:sgw@...`, `sip:tcap@...`) and RFC 4666 M3UA (SS7 SIGTRAN). Supports external SCP interworking with the Seagull simulator (`ghcr.io/net-pilgrim/seagull:sha-32b08b9`) or [`demo/sigtran-sim`](demo/sigtran-sim/README.md), voice call interworking driven by SCP `PlayAnnouncement` instructions (`sip:scp-call@...`), and ITU-T Q.773 / Q.713 ASN.1 BER encoding for CAMEL/INAP operations (`InitialDP`, `Connect`, `ApplyCharging`, `PlayAnnouncement`, `PromptAndCollectUserInformation`, `ReleaseCall`).
+      - [`MsmlServerController`](micronaut-msml/src/main/java/net/pilgrim/msml/server/MsmlServerController.java) *(from `:micronaut-msml`)*: RFC 5707 Media Server Markup Language (MSML) controller (`sip:msml@...`).
       - [`BaseSipController`](demo/sip-app/src/main/java/net/pilgrim/controller/BaseSipController.java): Shared base class managing transport, advertised IP, and Contact URI construction.
+    - Every controller is individually toggleable via `@Requires` properties (`netann.enabled`, `netann.vxml.enabled`, `mailbox.enabled`, `voiceai.enabled`, `sgw.enabled`, `sip.demo.call.enabled`, `msml.enabled`, `webrtc.enabled`), enabling the same container image to run either unified or as dedicated registered microservices (`netann`, `voiceai`, `vxml`, `mailbox`, `sgw`) behind a Kamailio registrar (see [`demo/README.md`](demo/README.md) and [`k8s/README.md`](k8s/README.md)).
 
 19. **Event-Driven Non-Blocking Architecture, Java Virtual Threads & Zero-Copy Pipeline**:
     - **Never Block the Event Loop**: Strictly eliminates thread-blocking operations (`latch.await()`, `.block()`, `Thread.sleep()`) from reactive session lifecycles.
@@ -208,9 +213,10 @@ See the [RFC compliance matrix](docs/COMPLIANCE.md) for implemented standards an
 
 ---
 
-## Kubernetes Deployment
+## Docker Compose & Kubernetes Deployments
 
-See [k8s/README.md](k8s/README.md) for production Kubernetes manifests (`k8s/`) and deployment guidelines.
+- See [demo/README.md](demo/README.md) for the Docker Compose demo featuring a **Kamailio SIP Registrar/Proxy** with 5 auto-registering feature containers (`netann`, `voiceai`, `vxml`, `mailbox`, `sgw`) and optional Seagull SCP simulators.
+- See [k8s/README.md](k8s/README.md) for both the standalone unified `sip-app` Kubernetes manifests (`k8s/`) and the registered microservice fleet (`k8s/demo/`).
 
 ---
 
@@ -310,22 +316,22 @@ docker run --rm -u "$(id -u):$(id -g)" \
 ```bash
 ./gradlew publishToMavenLocal
 ```
-*(Or individually: `./gradlew :statemachine-core:publishToMavenLocal :micronaut-sdp:publishToMavenLocal :micronaut-rtp:publishToMavenLocal :micronaut-sip:publishToMavenLocal :micronaut-mrcp:publishToMavenLocal :micronaut-vxml:publishToMavenLocal :micronaut-msml:publishToMavenLocal`)*
+*(Or individually: `./gradlew :statemachine-core:publishToMavenLocal :micronaut-sdp:publishToMavenLocal :micronaut-rtp:publishToMavenLocal :micronaut-sip:publishToMavenLocal :micronaut-mrcp:publishToMavenLocal :micronaut-vxml:publishToMavenLocal :micronaut-msml:publishToMavenLocal :micronaut-sgw:publishToMavenLocal`)*
 
 ### Publish Libraries to GitHub Packages
 ```bash
 ./gradlew publishAllPublicationsToGitHubPackagesRepository
 ```
-*(Or individually: `./gradlew :statemachine-core:publishAllPublicationsToGitHubPackagesRepository :micronaut-sdp:publishAllPublicationsToGitHubPackagesRepository :micronaut-rtp:publishAllPublicationsToGitHubPackagesRepository :micronaut-sip:publishAllPublicationsToGitHubPackagesRepository :micronaut-mrcp:publishAllPublicationsToGitHubPackagesRepository :micronaut-vxml:publishAllPublicationsToGitHubPackagesRepository :micronaut-msml:publishAllPublicationsToGitHubPackagesRepository`)*
+*(Or individually: `./gradlew :statemachine-core:publishAllPublicationsToGitHubPackagesRepository :micronaut-sdp:publishAllPublicationsToGitHubPackagesRepository :micronaut-rtp:publishAllPublicationsToGitHubPackagesRepository :micronaut-sip:publishAllPublicationsToGitHubPackagesRepository :micronaut-mrcp:publishAllPublicationsToGitHubPackagesRepository :micronaut-vxml:publishAllPublicationsToGitHubPackagesRepository :micronaut-msml:publishAllPublicationsToGitHubPackagesRepository :micronaut-sgw:publishAllPublicationsToGitHubPackagesRepository`)*
 
 ---
 
 ## GitHub Actions CI/CD
 
 The workflow in [`.github/workflows/ci.yml`](.github/workflows/ci.yml) automates:
-- **Build & Test**: Checks out code, configures Zulu JDK 25 with Gradle cache, and runs `./gradlew check test --info`.
+- **Build & Test**: Checks out code, configures Zulu JDK 25 with Gradle cache, and runs `./gradlew check --continue --info`.
 - **Artifact Archiving**: Saves test XML and HTML reports as build artifacts.
-- **Publishing**: On pushes to `main`/`master` or new releases, publishes all library modules (`net.pilgrim:statemachine-core`, `net.pilgrim:micronaut-sdp`, `net.pilgrim:micronaut-rtp`, `net.pilgrim:micronaut-sip`, `net.pilgrim:micronaut-mrcp`, `net.pilgrim:micronaut-vxml`, `net.pilgrim:micronaut-msml`) to GitHub Packages.
+- **Publishing**: On pushes to `main`/`master` or new releases, publishes all library modules (`net.pilgrim:statemachine-core`, `net.pilgrim:micronaut-sdp`, `net.pilgrim:micronaut-rtp`, `net.pilgrim:micronaut-sip`, `net.pilgrim:micronaut-mrcp`, `net.pilgrim:micronaut-vxml`, `net.pilgrim:micronaut-msml`, `net.pilgrim:micronaut-sgw`) to GitHub Packages.
 
 ---
 

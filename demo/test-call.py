@@ -14,14 +14,18 @@ import uuid
 
 PROXY_HOST = "127.0.0.1"
 PROXY_PORT = 5080
-LOCAL_PORT = 5062
 
 
-def run_test_call_tcp(target_user="annc", query_params=";play=builtin:tone:440,1000", host=PROXY_HOST, port=PROXY_PORT):
+def build_route_headers(record_routes):
+    return "".join(f"Route: {rr}\r\n" for rr in reversed(record_routes))
+
+
+def run_test_call_tcp(target_user="annc", query_params=";play=tone:440,1000", host=PROXY_HOST, port=PROXY_PORT):
     sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
     sock.settimeout(6.0)
     print(f"[*] Connecting TCP to {host}:{port}...")
     sock.connect((host, port))
+    local_port = sock.getsockname()[1]
 
     call_id = f"demo-call-{str(uuid.uuid4())[:8]}@127.0.0.1"
     from_tag = f"tag-{str(uuid.uuid4())[:6]}"
@@ -40,13 +44,13 @@ def run_test_call_tcp(target_user="annc", query_params=";play=builtin:tone:440,1
 
     invite = (
         f"INVITE {request_uri} SIP/2.0\r\n"
-        f"Via: SIP/2.0/TCP 127.0.0.1:{LOCAL_PORT};branch={branch};rport\r\n"
+        f"Via: SIP/2.0/TCP 127.0.0.1:{local_port};branch={branch};rport\r\n"
         f"Max-Forwards: 70\r\n"
-        f"From: <sip:caller@127.0.0.1:{LOCAL_PORT}>;tag={from_tag}\r\n"
+        f"From: <sip:caller@127.0.0.1:{local_port}>;tag={from_tag}\r\n"
         f"To: <sip:{target_user}@{host}:{port}>\r\n"
         f"Call-ID: {call_id}\r\n"
         f"CSeq: 1 INVITE\r\n"
-        f"Contact: <sip:caller@127.0.0.1:{LOCAL_PORT};transport=tcp>\r\n"
+        f"Contact: <sip:caller@127.0.0.1:{local_port};transport=tcp>\r\n"
         f"Content-Type: application/sdp\r\n"
         f"Content-Length: {len(sdp_body.encode())}\r\n"
         f"\r\n"
@@ -77,37 +81,37 @@ def run_test_call_tcp(target_user="annc", query_params=";play=builtin:tone:440,1
             print("------------------------------------------------------------------")
             print(message)
 
-            contact_uri = request_uri
-            lines = message.split("\r\n")
-            for line in lines:
-                if line.lower().startswith("to:"):
-                    to_header = line.split(":", 1)[1].strip()
-                elif line.lower().startswith("record-route:"):
-                    record_routes.append(line.split(":", 1)[1].strip())
-                elif line.lower().startswith("contact:"):
-                    raw_contact = line.split(":", 1)[1].strip()
-                    if "<" in raw_contact and ">" in raw_contact:
-                        contact_uri = raw_contact.split("<")[1].split(">")[0]
-                    else:
-                        contact_uri = raw_contact.split(";")[0]
+            if "SIP/2.0 200 OK" in received_data:
+                ok_msg = received_data[received_data.find("SIP/2.0 200 OK"):]
+                contact_uri = request_uri
+                record_routes = []
+                for line in ok_msg.split("\r\n\r\n", 1)[0].split("\r\n"):
+                    low = line.lower()
+                    if low.startswith("to:"):
+                        to_header = line.split(":", 1)[1].strip()
+                    elif low.startswith("record-route:"):
+                        record_routes.append(line.split(":", 1)[1].strip())
+                    elif low.startswith("contact:"):
+                        raw_contact = line.split(":", 1)[1].strip()
+                        if "<" in raw_contact and ">" in raw_contact:
+                            contact_uri = raw_contact.split("<")[1].split(">")[0]
+                        else:
+                            contact_uri = raw_contact.split(";")[0]
 
-            if "200 OK" in message:
                 print("\n[+] Received 200 OK! Sending ACK back through Proxy...")
                 ack_branch = f"z9hG4bK-{str(uuid.uuid4())[:8]}"
-                route_header = ""
-                if record_routes:
-                    route_header = f"Route: {record_routes[0]}\r\n"
+                route_header = build_route_headers(record_routes)
 
                 ack = (
                     f"ACK {contact_uri} SIP/2.0\r\n"
-                    f"Via: SIP/2.0/TCP 127.0.0.1:{LOCAL_PORT};branch={ack_branch};rport\r\n"
+                    f"Via: SIP/2.0/TCP 127.0.0.1:{local_port};branch={ack_branch};rport\r\n"
                     f"Max-Forwards: 70\r\n"
                     f"{route_header}"
-                    f"From: <sip:caller@127.0.0.1:{LOCAL_PORT}>;tag={from_tag}\r\n"
+                    f"From: <sip:caller@127.0.0.1:{local_port}>;tag={from_tag}\r\n"
                     f"To: {to_header}\r\n"
                     f"Call-ID: {call_id}\r\n"
                     f"CSeq: 1 ACK\r\n"
-                    f"Contact: <sip:caller@127.0.0.1:{LOCAL_PORT};transport=tcp>\r\n"
+                    f"Contact: <sip:caller@127.0.0.1:{local_port};transport=tcp>\r\n"
                     f"Content-Length: 0\r\n\r\n"
                 )
                 print(ack)
@@ -120,10 +124,11 @@ def run_test_call_tcp(target_user="annc", query_params=";play=builtin:tone:440,1
         sock.close()
 
 
-def run_test_call_udp(target_user="annc", query_params=";play=builtin:tone:440,1000", host=PROXY_HOST, port=PROXY_PORT):
+def run_test_call_udp(target_user="annc", query_params=";play=tone:440,1000", host=PROXY_HOST, port=PROXY_PORT):
     sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     sock.settimeout(5.0)
-    sock.bind(("0.0.0.0", LOCAL_PORT))
+    sock.bind(("0.0.0.0", 0))
+    local_port = sock.getsockname()[1]
 
     call_id = f"demo-call-{str(uuid.uuid4())[:8]}@127.0.0.1"
     from_tag = f"tag-{str(uuid.uuid4())[:6]}"
@@ -142,13 +147,13 @@ def run_test_call_udp(target_user="annc", query_params=";play=builtin:tone:440,1
 
     invite = (
         f"INVITE {request_uri} SIP/2.0\r\n"
-        f"Via: SIP/2.0/UDP 127.0.0.1:{LOCAL_PORT};branch={branch};rport\r\n"
+        f"Via: SIP/2.0/UDP 127.0.0.1:{local_port};branch={branch};rport\r\n"
         f"Max-Forwards: 70\r\n"
-        f"From: <sip:caller@127.0.0.1:{LOCAL_PORT}>;tag={from_tag}\r\n"
+        f"From: <sip:caller@127.0.0.1:{local_port}>;tag={from_tag}\r\n"
         f"To: <sip:{target_user}@{host}:{port}>\r\n"
         f"Call-ID: {call_id}\r\n"
         f"CSeq: 1 INVITE\r\n"
-        f"Contact: <sip:caller@127.0.0.1:{LOCAL_PORT}>\r\n"
+        f"Contact: <sip:caller@127.0.0.1:{local_port}>\r\n"
         f"Content-Type: application/sdp\r\n"
         f"Content-Length: {len(sdp_body.encode())}\r\n"
         f"\r\n"
@@ -175,39 +180,39 @@ def run_test_call_udp(target_user="annc", query_params=";play=builtin:tone:440,1
             print("------------------------------------------------------------------")
             print(message)
 
-            lines = message.split("\r\n")
+            lines = message.split("\r\n\r\n", 1)[0].split("\r\n")
             status_line = lines[0]
 
-            contact_uri = request_uri
-            for line in lines:
-                if line.lower().startswith("to:"):
-                    to_header = line.split(":", 1)[1].strip()
-                elif line.lower().startswith("record-route:"):
-                    record_routes.append(line.split(":", 1)[1].strip())
-                elif line.lower().startswith("contact:"):
-                    raw_contact = line.split(":", 1)[1].strip()
-                    if "<" in raw_contact and ">" in raw_contact:
-                        contact_uri = raw_contact.split("<")[1].split(">")[0]
-                    else:
-                        contact_uri = raw_contact.split(";")[0]
-
             if "200 OK" in status_line:
+                contact_uri = request_uri
+                record_routes = []
+                for line in lines:
+                    low = line.lower()
+                    if low.startswith("to:"):
+                        to_header = line.split(":", 1)[1].strip()
+                    elif low.startswith("record-route:"):
+                        record_routes.append(line.split(":", 1)[1].strip())
+                    elif low.startswith("contact:"):
+                        raw_contact = line.split(":", 1)[1].strip()
+                        if "<" in raw_contact and ">" in raw_contact:
+                            contact_uri = raw_contact.split("<")[1].split(">")[0]
+                        else:
+                            contact_uri = raw_contact.split(";")[0]
+
                 print("\n[+] Received 200 OK! Sending ACK back through Proxy...")
                 ack_branch = f"z9hG4bK-{str(uuid.uuid4())[:8]}"
-                route_header = ""
-                if record_routes:
-                    route_header = f"Route: {record_routes[0]}\r\n"
+                route_header = build_route_headers(record_routes)
 
                 ack = (
                     f"ACK {contact_uri} SIP/2.0\r\n"
-                    f"Via: SIP/2.0/UDP 127.0.0.1:{LOCAL_PORT};branch={ack_branch};rport\r\n"
+                    f"Via: SIP/2.0/UDP 127.0.0.1:{local_port};branch={ack_branch};rport\r\n"
                     f"Max-Forwards: 70\r\n"
                     f"{route_header}"
-                    f"From: <sip:caller@127.0.0.1:{LOCAL_PORT}>;tag={from_tag}\r\n"
+                    f"From: <sip:caller@127.0.0.1:{local_port}>;tag={from_tag}\r\n"
                     f"To: {to_header}\r\n"
                     f"Call-ID: {call_id}\r\n"
                     f"CSeq: 1 ACK\r\n"
-                    f"Contact: <sip:caller@127.0.0.1:{LOCAL_PORT}>\r\n"
+                    f"Contact: <sip:caller@127.0.0.1:{local_port}>\r\n"
                     f"Content-Length: 0\r\n\r\n"
                 )
                 sock.sendto(ack.encode(), (host, port))
@@ -221,19 +226,23 @@ def run_test_call_udp(target_user="annc", query_params=";play=builtin:tone:440,1
 
 
 if __name__ == "__main__":
-    parser = argparse.ArgumentParser(description="SIP UAC test client through Kamailio proxy to sip-app")
-    parser.add_argument("target", nargs="?", default="annc", help="Target user: annc, mailbox, early-media, alice, etc.")
-    parser.add_argument("params", nargs="?", default=";play=builtin:tone:440,1000", help="URI parameters (e.g. ;play=...)")
+    parser = argparse.ArgumentParser(description="SIP UAC test client through Kamailio proxy to registered services")
+    parser.add_argument("target", nargs="?", default="annc", help="Target user: annc, vxml, dialog, ai, mrcp, mailbox, alice, etc.")
+    parser.add_argument("params", nargs="?", default=None, help="URI parameters (e.g. ;play=... or ;voicexml=...)")
     parser.add_argument("--udp", action="store_true", help="Use UDP transport instead of TCP")
     parser.add_argument("--host", default=PROXY_HOST, help=f"Proxy host (default: {PROXY_HOST})")
     parser.add_argument("--port", type=int, default=PROXY_PORT, help=f"Proxy port (default: {PROXY_PORT})")
 
     args = parser.parse_args()
 
-    param_val = args.params
-    if args.target in ("alice", "mailbox", "early-media"):
-        if args.params == ";play=builtin:tone:440,1000":
-            param_val = ""
+    if args.params is not None:
+        param_val = args.params
+    elif args.target == "annc":
+        param_val = ";play=tone:440,1000"
+    elif args.target in ("vxml", "dialog"):
+        param_val = ";voicexml=classpath:vxml/sample_menu.vxml"
+    else:
+        param_val = ""
 
     if args.udp:
         run_test_call_udp(args.target, param_val, args.host, args.port)

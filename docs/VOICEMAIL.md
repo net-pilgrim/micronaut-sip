@@ -50,7 +50,7 @@ sequenceDiagram
     end
 
     rect rgb(255, 250, 240)
-    note over Caller,Vxml: Voicemail Recording Phase (<record>)
+    note over Caller,Vxml: Voicemail Recording Phase (VXML record)
     Vxml->>RTP: Start recording incoming audio
     Caller-->>RTP: RTP Voice Packets (G.711 u-law)
     Caller->>Netty: SIP INFO (DTMF '#') or inband DTMF
@@ -125,7 +125,7 @@ sequenceDiagram
 
 ## 4. Concurrency Benchmark (100 Concurrent Calls)
 
-The mailbox application was subjected to high-density concurrency verification in [`MailboxIntegrationTest.testHundredConcurrentVoicemailCalls()`](../demo/sip-app/src/test/java/net/pilgrim/mailbox/MailboxIntegrationTest.java#L844-L960):
+The mailbox application was subjected to high-density concurrency verification in [`MailboxIntegrationTest.testHundredConcurrentVoicemailCalls()`](../demo/sip-app/src/test/java/net/pilgrim/mailbox/MailboxIntegrationTest.java#L761-L888):
 
 | Benchmark Metric | Result |
 | :--- | :--- |

@@ -32,7 +32,7 @@ jobs:
         run: chmod +x gradlew
 
       - name: Build and Run Tests
-        run: ./gradlew -PbuildNumber=${{ github.run_number }} check test --continue --info
+        run: ./gradlew -PbuildNumber=${{ github.run_number }} check --continue --info
 
       - name: Archive Test Reports
         if: always()
@@ -230,6 +230,7 @@ jobs:
           :micronaut-mrcp:publishAllPublicationsToGitHubPackagesRepository
           :micronaut-vxml:publishAllPublicationsToGitHubPackagesRepository
           :micronaut-msml:publishAllPublicationsToGitHubPackagesRepository
+          :micronaut-sgw:publishAllPublicationsToGitHubPackagesRepository
 
   deploy-pages:
     name: Deploy Test Reports to GitHub Pages

@@ -90,7 +90,10 @@ public class ScpSipClient {
                     }
 
                     // Confirm dialogue with ACK
-                    sipClient.sendAck(invite, response, dest).subscribe();
+                    sipClient.sendAck(invite, response, dest).subscribe(
+                            null,
+                            err -> LOG.warn("Failed sending ACK to SCP {}: {}", dest, err.getMessage())
+                    );
 
                     byte[] respBody = response.getBody();
                     if (respBody == null || respBody.length == 0) {
@@ -136,7 +139,7 @@ public class ScpSipClient {
             int port = uri.getPort() != -1 ? uri.getPort() : 5060;
             return new InetSocketAddress(host, port);
         } catch (Exception e) {
-            return new InetSocketAddress("127.0.0.1", 5080);
+            return new InetSocketAddress("127.0.0.1", 5060);
         }
     }
 }

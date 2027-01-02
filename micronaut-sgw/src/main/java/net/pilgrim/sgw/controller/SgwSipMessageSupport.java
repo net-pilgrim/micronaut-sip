@@ -67,15 +67,24 @@ final class SgwSipMessageSupport {
     }
 
     String buildAnncRedirectUri(SipRequest request, String playPrompt) {
-        String host = resolveAdvertisedIp();
-        int port = sipServer != null ? sipServer.getPort() : 5060;
-        return "<sip:annc@" + host + ":" + port + ";play=" + playPrompt + ">";
+        return formatRedirectUri(request, "annc", ";play=" + playPrompt);
     }
 
     String buildConnectRedirectUri(SipRequest request, String destination) {
-        String host = resolveAdvertisedIp();
-        int port = sipServer != null ? sipServer.getPort() : 5060;
-        return "<sip:" + destination + "@" + host + ":" + port + ">";
+        return formatRedirectUri(request, destination, "");
+    }
+
+    private String formatRedirectUri(SipRequest request, String user, String extraParams) {
+        String hostPort = (config.getRedirectTarget() != null && !config.getRedirectTarget().isBlank())
+                ? config.getRedirectTarget().trim()
+                : resolveAdvertisedIp() + ":" + resolveServerPort(request);
+        boolean isTls = request.getTransport() == SipTransport.TLS;
+        String scheme = isTls ? "sips" : "sip";
+        String transportParam = Optional.ofNullable(request.getTransport())
+                .filter(t -> t != SipTransport.UDP && t != SipTransport.TLS)
+                .map(t -> ";transport=" + t.name().toLowerCase(Locale.ROOT))
+                .orElse("");
+        return "<" + scheme + ":" + user + "@" + hostPort + extraParams + transportParam + ">";
     }
 
     boolean sendServerInfo(String callId, TcapMessage message) {
@@ -121,6 +130,9 @@ final class SgwSipMessageSupport {
             String proto = Optional.ofNullable(origInvite.getTransport()).map(Enum::name).orElse("UDP");
             String branch = "z9hG4bK-sgw-info-" + UUID.randomUUID().toString().substring(0, 8);
             info.getHeaders().set(SipHeaders.VIA, "SIP/2.0/" + proto + " " + host + ":" + port + ";branch=" + branch + ";rport");
+            for (String rr : origInvite.getHeaders().getAll(SipHeaders.RECORD_ROUTE)) {
+                info.getHeaders().add(SipHeaders.ROUTE, rr);
+            }
 
             session.recordMessage(message);
             LOG.info("Sending server-initiated INFO for Call-ID: {} to {}", callId, targetUri);

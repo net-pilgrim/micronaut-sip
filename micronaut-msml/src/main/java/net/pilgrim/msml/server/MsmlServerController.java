@@ -1,5 +1,6 @@
 package net.pilgrim.msml.server;
 
+import io.micronaut.context.annotation.Requires;
 import io.micronaut.core.annotation.Nullable;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -42,6 +43,7 @@ import java.util.concurrent.atomic.AtomicLong;
  * Handles mid-dialog MSML commands via SIP INFO requests, establishes media sessions
  * via SIP INVITE, and dispatches execution to {@link MsmlMediaEngine}.
  */
+@Requires(property = "msml.enabled", notEquals = "false", defaultValue = "true")
 @SipController("msml")
 @Singleton
 public class MsmlServerController {

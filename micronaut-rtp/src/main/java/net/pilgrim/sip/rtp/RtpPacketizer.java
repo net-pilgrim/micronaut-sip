@@ -12,8 +12,8 @@ public final class RtpPacketizer {
 
     private static final SecureRandom RANDOM = new SecureRandom();
 
-    private final int payloadType;
-    private final int clockRate;
+    private volatile int payloadType;
+    private volatile int clockRate;
     private final long ssrc;
     private final AtomicInteger sequenceNumber;
     private final AtomicLong timestamp;
@@ -46,6 +46,17 @@ public final class RtpPacketizer {
 
     public int getClockRate() {
         return clockRate;
+    }
+
+    public void updateCodec(int payloadType, int clockRate) {
+        if (payloadType < 0 || payloadType > 127) {
+            throw new IllegalArgumentException("payloadType must be between 0 and 127");
+        }
+        if (clockRate <= 0) {
+            throw new IllegalArgumentException("clockRate must be positive");
+        }
+        this.payloadType = payloadType;
+        this.clockRate = clockRate;
     }
 
     public long getSsrc() {

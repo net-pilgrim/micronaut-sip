@@ -1,6 +1,6 @@
-FROM alpine:latest
+FROM alpine:3.21
 
-RUN apk add --no-cache kamailio kamailio-json kamailio-utils
+RUN apk add --no-cache kamailio kamailio-db kamailio-json kamailio-utils
 
 COPY kamailio.cfg /etc/kamailio/kamailio.cfg
 

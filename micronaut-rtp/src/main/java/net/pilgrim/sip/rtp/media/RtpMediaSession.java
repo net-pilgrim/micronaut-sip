@@ -39,6 +39,7 @@ public final class RtpMediaSession implements Closeable {
     private final Sinks.Many<RtpInboundPacket> incomingSink;
     private final RtpPacketizer packetizer;
     private final Consumer<RtpMediaSession> onClose;
+    private final boolean symmetricRtp;
     private final AtomicBoolean closed = new AtomicBoolean(false);
 
     private volatile InetSocketAddress remoteAddress;
@@ -79,6 +80,18 @@ public final class RtpMediaSession implements Closeable {
                     RtpCodec initialCodec,
                     InetSocketAddress initialRemoteAddress,
                     Consumer<RtpMediaSession> onClose) {
+        this(callId, localPort, channel, portManager, incomingSink, initialCodec, initialRemoteAddress, onClose, true);
+    }
+
+    RtpMediaSession(String callId,
+                    int localPort,
+                    Channel channel,
+                    MediaPortManager portManager,
+                    Sinks.Many<RtpInboundPacket> incomingSink,
+                    RtpCodec initialCodec,
+                    InetSocketAddress initialRemoteAddress,
+                    Consumer<RtpMediaSession> onClose,
+                    boolean symmetricRtp) {
         this.callId = Objects.requireNonNull(callId, "callId");
         this.localPort = localPort;
         this.channel = Objects.requireNonNull(channel, "channel");
@@ -88,6 +101,7 @@ public final class RtpMediaSession implements Closeable {
         this.remoteAddress = initialRemoteAddress;
         this.packetizer = new RtpPacketizer(codec.payloadType(), codec.clockRate());
         this.onClose = onClose;
+        this.symmetricRtp = symmetricRtp;
         this.rfc4733Handler.addListener(this::notifyDtmfListeners);
         this.inbandDtmfDetector.addListener(this::notifyDtmfListeners);
     }
@@ -116,6 +130,7 @@ public final class RtpMediaSession implements Closeable {
         RtpCodec instance = Objects.requireNonNull(newCodec, "codec").newInstance();
         RtpCodec prev = this.codec;
         this.codec = instance;
+        this.packetizer.updateCodec(instance.payloadType(), instance.clockRate());
         if (prev != null && prev != instance) {
             try {
                 prev.close();
@@ -192,7 +207,7 @@ public final class RtpMediaSession implements Closeable {
         packetsReceived.increment();
         bytesReceived.add(inbound.packet().getPayload().length + 12);
         // Symmetric RTP latching (RFC 4961): latch remoteAddress to actual source of inbound RTP packets
-        if (remoteAddress == null || !remoteAddress.equals(inbound.senderAddress())) {
+        if (remoteAddress == null || (symmetricRtp && !remoteAddress.equals(inbound.senderAddress()))) {
             if (remoteAddress != null) {
                 LOG.info("Symmetric RTP latching (RFC 4961): updated remote RTP destination for Call-ID {} from {} to {}",
                         callId, remoteAddress, inbound.senderAddress());

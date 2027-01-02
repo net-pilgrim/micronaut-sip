@@ -1,5 +1,6 @@
 package net.pilgrim.controller;
 
+import io.micronaut.context.annotation.Requires;
 import io.micronaut.core.annotation.Nullable;
 import jakarta.inject.Inject;
 import net.pilgrim.sip.annotation.*;
@@ -38,6 +39,7 @@ import java.util.function.Predicate;
  * confirmation (ACK), termination (BYE), setup cancellation (CANCEL),
  * options query (OPTIONS), and reliable provisional acknowledgement (PRACK).
  */
+@Requires(property = "sip.demo.call.enabled", notEquals = "false", defaultValue = "true")
 @SipController
 public class CallController extends BaseSipController {
 

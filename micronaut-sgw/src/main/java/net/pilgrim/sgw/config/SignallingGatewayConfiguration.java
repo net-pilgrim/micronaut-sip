@@ -27,6 +27,7 @@ public class SignallingGatewayConfiguration {
     private long dialogueTtlSeconds = 300;
     private String defaultApplicationContext = "dummy-map-v3";
     private String advertisedIp;
+    private String redirectTarget; // Optional host:port (e.g. SIP proxy) for 302 redirects when services are split across containers
 
     // SCP Integration Settings
     private boolean scpEnabled = false;
@@ -156,5 +157,13 @@ public class SignallingGatewayConfiguration {
 
     public void setAdvertisedIp(String advertisedIp) {
         this.advertisedIp = advertisedIp;
+    }
+
+    public String getRedirectTarget() {
+        return redirectTarget;
+    }
+
+    public void setRedirectTarget(String redirectTarget) {
+        this.redirectTarget = redirectTarget;
     }
 }

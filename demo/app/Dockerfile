@@ -9,7 +9,7 @@ FROM eclipse-temurin:25-jre
 RUN apt-get update && apt-get install -y --no-install-recommends libsctp1 \
     && rm -rf /var/lib/apt/lists/* \
     && groupadd -g 10001 app && useradd -u 10001 -g 10001 -m -d /home/app app \
-    && mkdir -p /home/app/build/storage/mailbox /tmp/mailbox \
+    && mkdir -p /home/app/build/storage/mailbox /home/app/build/storage/media /tmp/mailbox \
     && chown -R 10001:10001 /home/app /tmp/mailbox
 
 WORKDIR /home/app

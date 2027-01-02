@@ -1,5 +1,6 @@
 package net.pilgrim.controller;
 
+import io.micronaut.context.annotation.Requires;
 import io.micronaut.core.annotation.Nullable;
 import jakarta.inject.Inject;
 import net.pilgrim.sip.annotation.*;
@@ -19,6 +20,7 @@ import java.util.Optional;
  * Controller handling instant messaging (RFC 3428 MESSAGE) and mid-dialog
  * DTMF relay signaling (RFC 2976 / RFC 6086 INFO).
  */
+@Requires(property = "sip.demo.call.enabled", notEquals = "false", defaultValue = "true")
 @SipController
 public class DtmfController extends BaseSipController {
 

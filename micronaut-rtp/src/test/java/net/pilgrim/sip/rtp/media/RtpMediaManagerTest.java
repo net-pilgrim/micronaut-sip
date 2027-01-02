@@ -1,8 +1,10 @@
 package net.pilgrim.sip.rtp.media;
 
 import net.pilgrim.sip.rtp.RtpPacket;
+import net.pilgrim.sip.rtp.codec.G711AlawCodec;
 import net.pilgrim.sip.rtp.codec.RtpCodec;
 import net.pilgrim.sip.rtp.config.RtpConfiguration;
+import net.pilgrim.sip.rtp.transport.RtpInboundPacket;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -146,5 +148,37 @@ class RtpMediaManagerTest {
         assertThrows(IOException.class, () -> mediaManager.createSession("call-fail", null, failingCodec));
         assertEquals(availableBefore, mediaManager.getPortManager().getAvailablePortCount());
         assertEquals(0, mediaManager.getActiveSessionCount());
+    }
+
+    @Test
+    void setCodecUpdatesPacketizerPayloadType() throws Exception {
+        RtpMediaSession sender = mediaManager.createSession("call-codec-tx");
+        RtpMediaSession receiver = mediaManager.createSession("call-codec-rx");
+
+        sender.setRemoteAddress(new InetSocketAddress("127.0.0.1", receiver.getLocalPort()));
+        sender.setCodec(new G711AlawCodec());
+
+        byte[] pcm16Le = new byte[320];
+        StepVerifier.create(receiver.incomingRtpPackets().take(1))
+                .then(() -> sender.sendAudioFrame(pcm16Le, true).block(Duration.ofSeconds(2)))
+                .assertNext(packet -> assertEquals(8, packet.getPayloadType()))
+                .verifyComplete();
+    }
+
+    @Test
+    void disablesSymmetricRtpLatchingWhenConfiguredFalse() throws Exception {
+        RtpConfiguration cfg = new RtpConfiguration();
+        cfg.setPortRangeStart(26100);
+        cfg.setPortRangeEnd(26200);
+        cfg.setBindAddress("127.0.0.1");
+        cfg.setSymmetricRtp(false);
+
+        try (RtpMediaManager noLatchManager = new RtpMediaManager(cfg)) {
+            InetSocketAddress initialRemote = new InetSocketAddress("127.0.0.1", 40000);
+            RtpMediaSession session = noLatchManager.createSession("call-no-latch", initialRemote, null);
+            InetSocketAddress otherSender = new InetSocketAddress("127.0.0.1", 45555);
+            session.onInboundPacket(new RtpInboundPacket(new RtpPacket(false, 0, 1, 160, 1234L, new byte[160]), otherSender));
+            assertEquals(initialRemote, session.getRemoteAddress());
+        }
     }
 }

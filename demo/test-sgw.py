@@ -22,8 +22,7 @@ import json
 import uuid
 
 DEFAULT_HOST = "127.0.0.1"
-DEFAULT_PORT = 5060
-LOCAL_PORT = 5063
+DEFAULT_PORT = 5080
 
 
 def parse_sip_message(raw_text):
@@ -32,15 +31,44 @@ def parse_sip_message(raw_text):
     body = parts[1] if len(parts) > 1 else ""
 
     headers = {}
+    record_routes = []
     lines = header_block.split("\r\n")
     start_line = lines[0] if lines else ""
 
     for line in lines[1:]:
         if ":" in line:
             k, v = line.split(":", 1)
-            headers[k.strip().lower()] = v.strip()
+            key = k.strip().lower()
+            val = v.strip()
+            if key == "record-route":
+                record_routes.append(val)
+            headers[key] = val
 
-    return start_line, headers, body
+    return start_line, headers, body, record_routes
+
+
+def recv_sip_message(sock, is_tcp, buf):
+    """Reads one complete framed SIP message from TCP or UDP, returning (msg_text, remaining_buf)."""
+    if not is_tcp:
+        data, _ = sock.recvfrom(65535)
+        return data.decode("utf-8", errors="ignore"), b""
+
+    while True:
+        sep = buf.find(b"\r\n\r\n")
+        if sep != -1:
+            header_bytes = buf[:sep]
+            content_len = 0
+            for line in header_bytes.decode("utf-8", errors="ignore").split("\r\n")[1:]:
+                if line.lower().startswith("content-length:") or line.lower().startswith("l:"):
+                    content_len = int(line.split(":", 1)[1].strip())
+                    break
+            total = sep + 4 + content_len
+            if len(buf) >= total:
+                return buf[:total].decode("utf-8", errors="ignore"), buf[total:]
+        chunk = sock.recv(4096)
+        if not chunk:
+            return "", buf
+        buf += chunk
 
 
 def run_sgw_demo(host=DEFAULT_HOST, port=DEFAULT_PORT, transport="udp", msisdn="33612345678", is_camel=False):
@@ -103,19 +131,22 @@ def run_sgw_demo(host=DEFAULT_HOST, port=DEFAULT_PORT, transport="udp", msisdn="
 
     if is_tcp:
         sock.connect((host, port))
+    else:
+        sock.bind(("0.0.0.0", 0))
+    local_port = sock.getsockname()[1]
 
     # Send INVITE
     branch1 = f"z9hG4bK-{str(uuid.uuid4())[:8]}"
     proto = "TCP" if is_tcp else "UDP"
     invite_msg = (
         f"INVITE sip:sgw@{host}:{port} SIP/2.0\r\n"
-        f"Via: SIP/2.0/{proto} 127.0.0.1:{LOCAL_PORT};branch={branch1};rport\r\n"
+        f"Via: SIP/2.0/{proto} 127.0.0.1:{local_port};branch={branch1};rport\r\n"
         f"Max-Forwards: 70\r\n"
-        f"From: <sip:client@127.0.0.1:{LOCAL_PORT}>;tag={from_tag}\r\n"
+        f"From: <sip:client@127.0.0.1:{local_port}>;tag={from_tag}\r\n"
         f"To: <sip:sgw@{host}:{port}>\r\n"
         f"Call-ID: {call_id}\r\n"
         f"CSeq: 1 INVITE\r\n"
-        f"Contact: <sip:client@127.0.0.1:{LOCAL_PORT};transport={transport.lower()}>\r\n"
+        f"Contact: <sip:client@127.0.0.1:{local_port};transport={transport.lower()}>\r\n"
         f"Content-Type: application/json\r\n"
         f"Content-Length: {len(begin_json.encode())}\r\n"
         f"\r\n"
@@ -134,27 +165,30 @@ def run_sgw_demo(host=DEFAULT_HOST, port=DEFAULT_PORT, transport="udp", msisdn="
 
     server_to_tag = None
     server_dtid = None
+    remote_target = f"sip:sgw@{host}:{port}"
+    route_headers = ""
+    tcp_buf = b""
 
-    # Wait for responses
+    # Wait for final response (skipping 100 Trying / provisional responses)
     while True:
         try:
-            if is_tcp:
-                data = sock.recv(4096)
-            else:
-                data, _ = sock.recvfrom(4096)
+            resp_text, tcp_buf = recv_sip_message(sock, is_tcp, tcp_buf)
         except socket.timeout:
             print("[!] Timeout waiting for INVITE response")
             return False
 
-        if not data:
+        if not resp_text:
             break
 
-        resp_text = data.decode("utf-8", errors="ignore")
-        start_line, headers, body = parse_sip_message(resp_text)
+        start_line, headers, body, record_routes = parse_sip_message(resp_text)
         print(f"[<] Received SIP Response: {start_line}")
 
         if "200" in start_line:
             server_to_tag = headers.get("to")
+            raw_contact = headers.get("contact", "")
+            if "<" in raw_contact and ">" in raw_contact:
+                remote_target = raw_contact.split("<")[1].split(">")[0]
+            route_headers = "".join(f"Route: {rr}\r\n" for rr in reversed(record_routes))
             print(f"[+] 200 OK received with TCAP payload:\n{body}")
             try:
                 resp_tcap = json.loads(body)
@@ -169,12 +203,14 @@ def run_sgw_demo(host=DEFAULT_HOST, port=DEFAULT_PORT, transport="udp", msisdn="
         print("[!] No server DTID obtained, cannot proceed.")
         return False
 
-    # 2. Send ACK
+    # 2. Send ACK (fresh Via branch per RFC 3261 §13.2.2.4 + Route set)
+    ack_branch = f"z9hG4bK-{str(uuid.uuid4())[:8]}"
     ack_msg = (
-        f"ACK sip:sgw@{host}:{port} SIP/2.0\r\n"
-        f"Via: SIP/2.0/{proto} 127.0.0.1:{LOCAL_PORT};branch={branch1};rport\r\n"
+        f"ACK {remote_target} SIP/2.0\r\n"
+        f"Via: SIP/2.0/{proto} 127.0.0.1:{local_port};branch={ack_branch};rport\r\n"
         f"Max-Forwards: 70\r\n"
-        f"From: <sip:client@127.0.0.1:{LOCAL_PORT}>;tag={from_tag}\r\n"
+        f"{route_headers}"
+        f"From: <sip:client@127.0.0.1:{local_port}>;tag={from_tag}\r\n"
         f"To: {server_to_tag}\r\n"
         f"Call-ID: {call_id}\r\n"
         f"CSeq: 1 ACK\r\n"
@@ -227,10 +263,11 @@ def run_sgw_demo(host=DEFAULT_HOST, port=DEFAULT_PORT, transport="udp", msisdn="
     continue_json = json.dumps(tc_continue, indent=2)
     branch2 = f"z9hG4bK-{str(uuid.uuid4())[:8]}"
     info_msg = (
-        f"INFO sip:sgw@{host}:{port} SIP/2.0\r\n"
-        f"Via: SIP/2.0/{proto} 127.0.0.1:{LOCAL_PORT};branch={branch2};rport\r\n"
+        f"INFO {remote_target} SIP/2.0\r\n"
+        f"Via: SIP/2.0/{proto} 127.0.0.1:{local_port};branch={branch2};rport\r\n"
         f"Max-Forwards: 70\r\n"
-        f"From: <sip:client@127.0.0.1:{LOCAL_PORT}>;tag={from_tag}\r\n"
+        f"{route_headers}"
+        f"From: <sip:client@127.0.0.1:{local_port}>;tag={from_tag}\r\n"
         f"To: {server_to_tag}\r\n"
         f"Call-ID: {call_id}\r\n"
         f"CSeq: 2 INFO\r\n"
@@ -252,13 +289,15 @@ def run_sgw_demo(host=DEFAULT_HOST, port=DEFAULT_PORT, transport="udp", msisdn="
 
     # Receive 200 OK for INFO
     try:
-        if is_tcp:
-            data = sock.recv(4096)
-        else:
-            data, _ = sock.recvfrom(4096)
-        start_line, headers, body = parse_sip_message(data.decode("utf-8", errors="ignore"))
-        print(f"[<] Received Response to INFO: {start_line}")
-        print(f"[+] TCAP payload in 200 OK to INFO:\n{body}")
+        while True:
+            resp_text, tcp_buf = recv_sip_message(sock, is_tcp, tcp_buf)
+            if not resp_text:
+                break
+            start_line, headers, body, _ = parse_sip_message(resp_text)
+            print(f"[<] Received Response to INFO: {start_line}")
+            if not start_line.startswith("SIP/2.0 1"):
+                print(f"[+] TCAP payload in 200 OK to INFO:\n{body}")
+                break
     except socket.timeout:
         print("[!] Timeout waiting for INFO response")
 
@@ -270,10 +309,11 @@ def run_sgw_demo(host=DEFAULT_HOST, port=DEFAULT_PORT, transport="udp", msisdn="
     end_json = json.dumps(tc_end, indent=2)
     branch3 = f"z9hG4bK-{str(uuid.uuid4())[:8]}"
     bye_msg = (
-        f"BYE sip:sgw@{host}:{port} SIP/2.0\r\n"
-        f"Via: SIP/2.0/{proto} 127.0.0.1:{LOCAL_PORT};branch={branch3};rport\r\n"
+        f"BYE {remote_target} SIP/2.0\r\n"
+        f"Via: SIP/2.0/{proto} 127.0.0.1:{local_port};branch={branch3};rport\r\n"
         f"Max-Forwards: 70\r\n"
-        f"From: <sip:client@127.0.0.1:{LOCAL_PORT}>;tag={from_tag}\r\n"
+        f"{route_headers}"
+        f"From: <sip:client@127.0.0.1:{local_port}>;tag={from_tag}\r\n"
         f"To: {server_to_tag}\r\n"
         f"Call-ID: {call_id}\r\n"
         f"CSeq: 3 BYE\r\n"
@@ -295,13 +335,15 @@ def run_sgw_demo(host=DEFAULT_HOST, port=DEFAULT_PORT, transport="udp", msisdn="
 
     # Receive 200 OK for BYE
     try:
-        if is_tcp:
-            data = sock.recv(4096)
-        else:
-            data, _ = sock.recvfrom(4096)
-        start_line, headers, body = parse_sip_message(data.decode("utf-8", errors="ignore"))
-        print(f"[<] Received Response to BYE: {start_line}")
-        print(f"[+] Final TCAP ACK in BYE Response:\n{body}")
+        while True:
+            resp_text, tcp_buf = recv_sip_message(sock, is_tcp, tcp_buf)
+            if not resp_text:
+                break
+            start_line, headers, body, _ = parse_sip_message(resp_text)
+            print(f"[<] Received Response to BYE: {start_line}")
+            if not start_line.startswith("SIP/2.0 1"):
+                print(f"[+] Final TCAP ACK in BYE Response:\n{body}")
+                break
     except socket.timeout:
         print("[!] Timeout waiting for BYE response")
 

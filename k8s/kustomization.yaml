@@ -9,5 +9,7 @@ resources:
   - sip-app/deployment.yaml
   - sip-app/service.yaml
 
-commonLabels:
-  app.kubernetes.io/part-of: micronaut-sip
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: micronaut-sip
+    includeSelectors: false

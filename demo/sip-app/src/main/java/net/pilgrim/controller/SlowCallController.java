@@ -1,5 +1,6 @@
 package net.pilgrim.controller;
 
+import io.micronaut.context.annotation.Requires;
 import io.micronaut.core.annotation.Nullable;
 import jakarta.inject.Inject;
 import net.pilgrim.sip.annotation.OnInvite;
@@ -26,6 +27,7 @@ import java.util.function.Predicate;
  * delaying the final response by 350ms to verify that the server's non-blocking
  * automatic 100 Trying timer (at 200ms) fires properly.
  */
+@Requires(property = "sip.demo.call.enabled", notEquals = "false", defaultValue = "true")
 @SipController
 public class SlowCallController extends BaseSipController {
 

@@ -21,7 +21,7 @@ This backlog tracks remaining implementation gaps across `micronaut-sip`, `micro
 
 4. **Make REGISTER behavior stateful (in-memory registrar with `Expires`)**
    - **Why:** REGISTER currently returns static success headers; no contact store/lifecycle exists.
-   - **Where:** `demo/sip-app/src/main/java/net/pilgrim/controller/CallController.java`, new registrar component in `micronaut-sip` or `sip-app`.
+   - **Where:** `demo/sip-app/src/main/java/net/pilgrim/controller/RegistrationController.java`, new registrar component in `micronaut-sip` or `sip-app`.
    - **Done when:** REGISTER adds/refreshes/removes contact bindings (`Expires: 0` removes), and lookup is test-covered.
 
 ## 2) Medium effort, strong protocol value
@@ -62,13 +62,13 @@ This backlog tracks remaining implementation gaps across `micronaut-sip`, `micro
 
 11. ~~**Add a separate VXML controller behind a dedicated NetAnn profile/property**~~ [DONE]
    - **Why:** Keep RFC 4240 announcement behavior stable while introducing VXML incrementally.
-   - **Where:** new `micronaut-netann` controller (e.g. `VxmlController`) + `@Requires(env=...)` or `@Requires(property=...)` gating.
+   - **Where:** `demo/sip-app` (`VxmlController`) + `@Requires(property=...)` gating.
    - **Done when:** Existing `@OnInvite("annc")` flow is untouched and VXML traffic is isolated to the new controller.
 
 12. ~~**Implement minimal VoiceXML 2.1 interpreter (DTMF-first) from grammar/schema subset & extract as top library module**~~ [DONE]
    - **Why:** Fastest path to practical IVR/dialog support without full external interpreter coupling; extracted into a standalone, protocol-neutral library module `:micronaut-vxml`.
-   - **Where:** new `:micronaut-vxml` library module (AST, XML parser, ECMAScript loose evaluator, grammar matcher, document loader, audio loader, FIA runtime session, abstract speech interfaces, decoupled `VxmlMedia` interface) consumed by `micronaut-netann` (`VxmlController` + `RtpVxmlMedia`).
-   - **Done when:** Supports core subset (`form/field/prompt/choice/goto/if`, basic grammars), extracted as `:micronaut-vxml`, and executes dialogs with media injected via `:micronaut-rtp` in `micronaut-netann`.
+   - **Where:** new `:micronaut-vxml` library module (AST, XML parser, ECMAScript loose evaluator, grammar matcher, document loader, audio loader, FIA runtime session, abstract speech interfaces, decoupled `VxmlMedia` interface) consumed by `demo/sip-app` (`VxmlController` + `RtpVxmlMedia`).
+   - **Done when:** Supports core subset (`form/field/prompt/choice/goto/if`, basic grammars), extracted as `:micronaut-vxml`, and executes dialogs with media injected via `:micronaut-rtp` in `demo/sip-app`.
 
 13. **[PARTIAL] Complete MRCP adapter layer for external ASR/TTS backends**
    - **Why:** Preserve interpreter neutrality while enabling model/provider swaps.

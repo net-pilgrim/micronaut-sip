@@ -162,7 +162,8 @@ public class RtpMediaManager implements Closeable {
                         incomingSink,
                         codec,
                         remoteAddress,
-                        s -> sessions.remove(callId, s)
+                        s -> sessions.remove(callId, s),
+                        configuration.isSymmetricRtp()
                 );
                 for (Consumer<RtpMediaSession> initializer : sessionInitializers) {
                     try {

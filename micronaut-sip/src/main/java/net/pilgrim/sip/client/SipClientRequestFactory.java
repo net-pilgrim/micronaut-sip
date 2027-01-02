@@ -212,6 +212,34 @@ final class SipClientRequestFactory {
         return msg;
     }
 
+    SipRequest buildRegister(String registrarDomain,
+                             String user,
+                             String contactUri,
+                             int expiresSeconds,
+                             String callId,
+                             long cseq,
+                             String fromTag,
+                             SipTransport transport) {
+        SipTransport tx = (transport != null) ? transport : SipTransport.UDP;
+        String scheme = tx == SipTransport.TLS ? "sips" : "sip";
+        String requestUri = scheme + ":" + registrarDomain;
+        String aor = "<" + scheme + ":" + user + "@" + registrarDomain + ">";
+        String tag = (fromTag != null && !fromTag.isBlank()) ? fromTag : shortUuid();
+
+        SipRequest register = new SipRequest(SipMethod.REGISTER, SipUri.parse(requestUri));
+        register.setTransport(tx);
+        SipHeaders headers = register.getHeaders();
+        headers.setTo(aor);
+        headers.setFrom(aor + ";tag=" + tag);
+        headers.setCallId(callId != null && !callId.isBlank() ? callId : "reg-" + user + "-" + UUID.randomUUID());
+        headers.setCSeq(Math.max(1L, cseq) + " REGISTER");
+        headers.setContact(contactUri);
+        headers.set(SipHeaders.EXPIRES, String.valueOf(Math.max(0, expiresSeconds)));
+        headers.setMaxForwards(70);
+        headers.setContentLength(0);
+        return register;
+    }
+
     SipTransport resolveTransport(SipRequest request) {
         if (request == null) return SipTransport.UDP;
 

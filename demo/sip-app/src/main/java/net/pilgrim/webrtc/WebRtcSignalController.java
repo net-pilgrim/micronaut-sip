@@ -1,5 +1,6 @@
 package net.pilgrim.webrtc;
 
+import io.micronaut.context.annotation.Requires;
 import io.micronaut.websocket.WebSocketSession;
 import io.micronaut.websocket.annotation.OnClose;
 import io.micronaut.websocket.annotation.OnMessage;
@@ -12,6 +13,7 @@ import org.slf4j.LoggerFactory;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
+@Requires(property = "webrtc.enabled", notEquals = "false", defaultValue = "true")
 @ServerWebSocket("/webrtc/signal")
 public class WebRtcSignalController {
 

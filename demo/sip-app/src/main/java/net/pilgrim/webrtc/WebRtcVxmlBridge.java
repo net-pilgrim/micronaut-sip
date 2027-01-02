@@ -53,6 +53,9 @@ public class WebRtcVxmlBridge {
             } else if (message.contains("\"type\":\"dtmf\"")) {
                 String digit = extractField(message, "digit");
                 handleDtmf(digit, wsSession);
+            } else if (message.contains("\"type\":\"audio\"")) {
+                String data = extractField(message, "data");
+                handleIncomingAudio(data, wsSession);
             }
         } catch (Exception e) {
             LOG.error("Error handling WebRTC signal", e);
@@ -254,8 +257,26 @@ public class WebRtcVxmlBridge {
 
         if (json.charAt(start) == '"') {
             start++;
-            int end = json.indexOf("\"", start);
-            return end > start ? json.substring(start, end) : "";
+            StringBuilder sb = new StringBuilder();
+            for (int i = start; i < json.length(); i++) {
+                char c = json.charAt(i);
+                if (c == '\\' && i + 1 < json.length()) {
+                    char next = json.charAt(++i);
+                    switch (next) {
+                        case 'n' -> sb.append('\n');
+                        case 'r' -> sb.append('\r');
+                        case 't' -> sb.append('\t');
+                        case '"' -> sb.append('"');
+                        case '\\' -> sb.append('\\');
+                        default -> sb.append(next);
+                    }
+                } else if (c == '"') {
+                    return sb.toString();
+                } else {
+                    sb.append(c);
+                }
+            }
+            return "";
         } else if (json.charAt(start) == '{') {
             int depth = 1, pos = start + 1;
             while (pos < json.length() && depth > 0) {

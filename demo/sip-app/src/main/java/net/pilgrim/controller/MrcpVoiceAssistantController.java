@@ -1,5 +1,6 @@
 package net.pilgrim.controller;
 
+import io.micronaut.context.annotation.Requires;
 import io.micronaut.core.annotation.Nullable;
 import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
@@ -27,7 +28,9 @@ import java.util.Optional;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
 import java.util.concurrent.TimeUnit;
+import java.util.UUID;
 import java.util.function.Predicate;
 
 /**
@@ -36,6 +39,7 @@ import java.util.function.Predicate;
  * <p>
  * Dialable via {@code sip:ai@...} or {@code sip:mrcp@...}.
  */
+@Requires(property = "voiceai.enabled", notEquals = "false", defaultValue = "true")
 @SipController
 @Singleton
 public class MrcpVoiceAssistantController {
@@ -62,6 +66,7 @@ public class MrcpVoiceAssistantController {
 
     private final Map<String, SpeechSynthesizerResource> activeSynths = new ConcurrentHashMap<>();
     private final Map<String, SpeechRecognizerResource> activeRecogs = new ConcurrentHashMap<>();
+    private final Map<String, ScheduledFuture<?>> activeRecogTimers = new ConcurrentHashMap<>();
 
     @Inject
     public MrcpVoiceAssistantController(RtpMediaManager rtpMediaManager,
@@ -239,14 +244,19 @@ public class MrcpVoiceAssistantController {
             }
         }).subscribe();
 
-        // Feed sample speech or listen for 3 seconds then conclude recognition
-        SCHEDULER.schedule(() -> {
+        // Feed sample speech or listen for 2 seconds then conclude recognition
+        ScheduledFuture<?> future = SCHEDULER.schedule(() -> {
+            activeRecogTimers.remove(callId);
+            if (!activeRecogs.containsKey(callId)) {
+                return;
+            }
             recog.feedAudioBytes(new byte[3200]); // simulate incoming speech frame
             recog.finishRecognition().subscribe(
                     null,
                     e -> LOG.debug("Finished recognition on Call-ID {}: {}", callId, e.getMessage())
             );
         }, 2, TimeUnit.SECONDS);
+        activeRecogTimers.put(callId, future);
     }
 
     private void playGoodbyeAndHangup(String callId,
@@ -286,6 +296,7 @@ public class MrcpVoiceAssistantController {
 
     private void cleanupCall(String callId, SipSession session) {
         LOG.info("Cleaning up AI Assistant Call-ID: {}", callId);
+        Optional.ofNullable(activeRecogTimers.remove(callId)).ifPresent(f -> f.cancel(false));
         Optional.ofNullable(activeSynths.remove(callId)).ifPresent(s -> {
             channelManager.unregisterResource(s.getChannelId());
             s.close();
@@ -332,12 +343,17 @@ public class MrcpVoiceAssistantController {
             int port = Optional.ofNullable(sipServer.getTransportRegistry())
                     .map(reg -> reg.resolveServerPort(originalInvite, sipServer.getConfiguration()))
                     .orElseGet(() -> (originalInvite.getTransport() == SipTransport.TCP) ? sipServer.getTcpPort() : sipServer.getUdpPort());
+            String proto = Optional.ofNullable(originalInvite.getTransport()).map(Enum::name).orElse("UDP");
+            String branch = "z9hG4bK-bye-" + UUID.randomUUID().toString().substring(0, 8);
+            bye.getHeaders().set(SipHeaders.VIA, "SIP/2.0/" + proto + " " + host + ":" + port + ";branch=" + branch + ";rport");
 
             String userPart = Optional.ofNullable(session)
                     .map(s -> (String) s.getAttribute("userPart"))
                     .orElse("ai");
 
-            bye.getHeaders().setContact("<sip:" + userPart + "@" + host + ":" + port + ">");
+            bye.getHeaders().setContact(Optional.ofNullable(sipServer.getTransportRegistry())
+                    .map(reg -> reg.formatContactUri(originalInvite, host, port, userPart))
+                    .orElse("<sip:" + userPart + "@" + host + ":" + port + ">"));
 
             for (String route : originalInvite.getHeaders().getAll(SipHeaders.RECORD_ROUTE)) {
                 bye.getHeaders().add(SipHeaders.ROUTE, route);

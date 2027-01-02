@@ -164,21 +164,36 @@ public class VxmlController {
                             ? sdpNegotiator.createAnswer(sdpOffer, localAudioPort, advertisedIp)
                             : sdpNegotiator.createOffer(localAudioPort, advertisedIp);
 
-                    session.setState(SipSession.State.EARLY);
-                    session.setAttribute("vxmlDoc", vxmlDoc);
-                    session.setAttribute("vxmlUri", vxmlUri);
-                    session.setAttribute("sdpOffer", sdpOffer);
-                    session.setAttribute("originalInvite", request);
+                    Optional.ofNullable(session).ifPresent(s -> {
+                        s.setState(SipSession.State.EARLY);
+                        s.setAttribute("vxmlDoc", vxmlDoc);
+                        s.setAttribute("vxmlUri", vxmlUri);
+                        s.setAttribute("sdpOffer", sdpOffer);
+                        s.setAttribute("originalInvite", request);
+                    });
 
-                    int serverPort = (request.getTransport() == SipTransport.TCP)
-                            ? (sipServer != null ? sipServer.getTcpPort() : 5060)
-                            : (sipServer != null ? sipServer.getUdpPort() : 5060);
+                    int serverPort = Optional.ofNullable(sipServer)
+                            .map(SipNettyServer::getTransportRegistry)
+                            .map(reg -> reg.resolveServerPort(request, sipServer.getConfiguration()))
+                            .orElseGet(() -> (request.getTransport() == SipTransport.TCP)
+                                    ? Optional.ofNullable(sipServer).map(SipNettyServer::getTcpPort).orElse(5060)
+                                    : Optional.ofNullable(sipServer).map(SipNettyServer::getUdpPort).orElse(5060));
 
                     SipResponse ok = SipResponse.ok(request, sdpAnswer, "application/sdp");
-                    String contactUri = "<sip:" + serviceName + "@" + advertisedIp + ":" + serverPort
-                            + (request.getTransport() == SipTransport.TCP ? ";transport=tcp" : "") + ">";
+                    String contactUri = Optional.ofNullable(sipServer)
+                            .map(SipNettyServer::getTransportRegistry)
+                            .map(reg -> reg.formatContactUri(request, advertisedIp, serverPort, serviceName))
+                            .orElseGet(() -> {
+                                boolean isTls = request.getTransport() == SipTransport.TLS;
+                                String scheme = isTls ? "sips" : "sip";
+                                String transportParam = Optional.ofNullable(request.getTransport())
+                                        .filter(t -> t != SipTransport.UDP && t != SipTransport.TLS)
+                                        .map(t -> ";transport=" + t.name().toLowerCase())
+                                        .orElse("");
+                                return "<" + scheme + ":" + serviceName + "@" + advertisedIp + ":" + serverPort + transportParam + ">";
+                            });
                     ok.getHeaders().setContact(contactUri);
-                    session.setAttribute("originalOk", ok);
+                    Optional.ofNullable(session).ifPresent(s -> s.setAttribute("originalOk", ok));
 
                     return Mono.just(ok);
                 })
@@ -467,10 +482,15 @@ public class VxmlController {
             bye.getHeaders().setContentLength(0);
 
             String host = resolveAdvertisedIp();
-            int port = (originalInvite.getTransport() == SipTransport.TCP) ? sipServer.getTcpPort() : sipServer.getUdpPort();
-            String proto = (originalInvite.getTransport() == SipTransport.TCP) ? "TCP" : "UDP";
+            int port = Optional.ofNullable(sipServer.getTransportRegistry())
+                    .map(reg -> reg.resolveServerPort(originalInvite, sipServer.getConfiguration()))
+                    .orElseGet(() -> (originalInvite.getTransport() == SipTransport.TCP) ? sipServer.getTcpPort() : sipServer.getUdpPort());
+            String proto = Optional.ofNullable(originalInvite.getTransport()).map(Enum::name).orElse("UDP");
             String branch = "z9hG4bK-bye-" + UUID.randomUUID().toString().substring(0, 8);
             bye.getHeaders().set(SipHeaders.VIA, "SIP/2.0/" + proto + " " + host + ":" + port + ";branch=" + branch + ";rport");
+            for (String rr : originalInvite.getHeaders().getAll(SipHeaders.RECORD_ROUTE)) {
+                bye.getHeaders().add(SipHeaders.ROUTE, rr);
+            }
 
             LOG.info("Sending in-dialog BYE for completed VXML Call-ID: {} to {}", callId, targetUri);
             sipServer.send(bye, originalInvite.getRemoteAddress());

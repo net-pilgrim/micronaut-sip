@@ -1,9 +1,11 @@
 package net.pilgrim.webrtc;
 
+import io.micronaut.context.annotation.Requires;
 import io.micronaut.http.annotation.Controller;
 import io.micronaut.http.annotation.Get;
 import io.micronaut.http.annotation.Produces;
 
+@Requires(property = "webrtc.enabled", notEquals = "false", defaultValue = "true")
 @Controller("/webrtc")
 public class WebRtcController {
 
@@ -34,7 +36,7 @@ public class WebRtcController {
 
     <div>
         <label>VXML Script URL:</label>
-        <input id="vxmlUrl" type="text" value="vxml/sample_menu.vxml" placeholder="Enter VXML URL">
+        <input id="vxmlUrl" type="text" value="classpath:vxml/sample_menu.vxml" placeholder="Enter VXML URL">
     </div>
 
     <div>
@@ -97,7 +99,8 @@ public class WebRtcController {
             log('Starting call with VXML: ' + vxmlUrl);
             setStatus('Connecting...', '#ffffcc');
 
-            ws = new WebSocket('ws://' + window.location.host + '/webrtc/signal');
+            const wsProto = window.location.protocol === 'https:' ? 'wss://' : 'ws://';
+            ws = new WebSocket(wsProto + window.location.host + '/webrtc/signal');
 
             ws.onopen = async () => {
                 log('WebSocket connected');

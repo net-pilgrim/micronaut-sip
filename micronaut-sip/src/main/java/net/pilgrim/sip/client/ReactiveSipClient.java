@@ -292,4 +292,18 @@ public class ReactiveSipClient {
     public Mono<SipResponse> sendInfo(SipRequest request, InetSocketAddress destination) {
         return send(request, destination);
     }
+
+    public Mono<SipResponse> sendRegister(String registrarDomain,
+                                          String user,
+                                          String contactUri,
+                                          int expiresSeconds,
+                                          String callId,
+                                          long cseq,
+                                          String fromTag,
+                                          SipTransport transport,
+                                          InetSocketAddress registrarAddress) {
+        SipRequest register = requestFactory.buildRegister(
+                registrarDomain, user, contactUri, expiresSeconds, callId, cseq, fromTag, transport);
+        return send(register, registrarAddress, transport);
+    }
 }

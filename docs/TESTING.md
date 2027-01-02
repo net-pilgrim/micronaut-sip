@@ -10,7 +10,7 @@ flowchart TD
     L3["<b>Layer 3: Protocol Conformance Testing</b><br/>ETSI TS 102 027-2 specification suite executed via sip-tt (100% passing)"]
     L2B["<b>Layer 2.5: BDD & Gherkin Executable Specifications</b><br/>:micronaut-sip-bdd (Cucumber-JVM: RFC 3261 basic call, RFC 2617 auth, RFC 3262 PRACK)"]
     L2["<b>Layer 2: Full-Stack Network Integration & Application Tests</b><br/>:sip-app (Netty UDP, TCP, SDP, RTP, 100rel, RFC 4240 NetAnn, VoiceXML & Voicemail)"]
-    L1["<b>Layer 1: Unit & Component Isolation Tests</b><br/>:micronaut-sip | :micronaut-rtp | :micronaut-sdp | :micronaut-vxml | :statemachine-core | :micronaut-ccxml | :micronaut-mrcp | :micronaut-msml | :micronaut-sgw"]
+    L1["<b>Layer 1: Unit & Component Isolation Tests</b><br/>:micronaut-sip | :micronaut-rtp | :micronaut-sdp | :micronaut-vxml | :micronaut-vxml-test | :statemachine-core | :micronaut-ccxml | :micronaut-mrcp | :micronaut-msml | :micronaut-sgw | :sigtran-sim"]
     L4 --> L3
     L3 --> L2B
     L2B --> L2
@@ -265,8 +265,8 @@ flowchart TD
 
 ### Detailed Breakdown: `:sip-app` Integration Suites (38 Tests)
 
-#### 1. [`SipIntegrationTest`](../demo/sip-app/src/test/java/net/pilgrim/sip/SipIntegrationTest.java) (25 Tests over UDP)
-- **`testServerIsRunning`**: Asserts that the Netty NIO datagram channel successfully binds to port 5060 and the application context starts cleanly.
+#### 1. [`SipIntegrationTest`](../demo/sip-app/src/test/java/net/pilgrim/sip/SipIntegrationTest.java) (UDP Integration Tests)
+- **`testServerIsRunning`**: Asserts that the Netty NIO datagram channel successfully binds (ephemeral port `0` in test profile) and the application context starts cleanly.
 - **`testFullCallFlow`**: Executes complete RFC 3261 terminating dialog lifecycle over live UDP sockets:
   1. Client sends `INVITE` with SDP offer.
   2. Server responds with provisional `180 Ringing`.
@@ -298,8 +298,8 @@ flowchart TD
 - **`testDynamicRtpPortAllocatedAndReleasedOnBye`**: Verifies that `CallController` allocates a dynamic Netty RTP port from `MediaPortManager` during call setup and deterministically releases it upon `BYE`.
 - **`testAckTriggersRtpProbeOverUdp`**: Verifies that receiving an `ACK` on a confirmed dialog triggers an initial RTP media probe packet to the client's negotiated media address over UDP.
 
-#### 2. [`SipTcpIntegrationTest`](../demo/sip-app/src/test/java/net/pilgrim/sip/SipTcpIntegrationTest.java) (10 Tests over TCP)
-- **`testTcpServerIsRunning`**: Verifies that Netty TCP server socket channel binds and accepts incoming TCP connections on port 5060.
+#### 2. [`SipTcpIntegrationTest`](../demo/sip-app/src/test/java/net/pilgrim/sip/SipTcpIntegrationTest.java) (TCP Integration Tests)
+- **`testTcpServerIsRunning`**: Verifies that Netty TCP server socket channel binds (ephemeral port `0` in test profile) and accepts incoming TCP connections.
 - **`testFullCallFlowOverTcp`**: Executes the complete call signaling flow (`INVITE` -> `180 Ringing` -> `200 OK` -> `ACK` -> `BYE` -> `200 OK`) over a persistent, multiplexed TCP stream socket.
 - **`test100RelPrackFlowTcp`**: Validates RFC 3262 reliable provisional response and PRACK exchange over a persistent, multiplexed TCP stream socket.
 - **`testMessageOverTcp`**: Verifies instant messaging (`MESSAGE`) framing and transaction delivery over TCP.
@@ -389,12 +389,12 @@ The SIP application and stack are verified against **RFC 3261** and **RFC 3264**
 To execute the terminating endpoint conformance suite against a running `sip-app` instance:
 
 ```bash
-# 1. Start sip-app (listening on port 5060)
+# 1. Start sip-app (listening on default port 5080)
 ./gradlew :sip-app:run
 
 # 2. Run sip-tt conformance tests (all mandatory and recommended purposes)
 sip-tt run \
-  --target 127.0.0.1:5060 \
+  --target 127.0.0.1:5080 \
   --local-ip 127.0.0.1 \
   --roles terminating \
   --id-glob 'SIP_CC_TE_*' \
@@ -456,13 +456,15 @@ sequenceDiagram
 
 ### Executable Feature Specifications
 
-All 5 feature suites pass out-of-the-box (70 steps passing in ~0.7s):
+All 7 feature suites pass out-of-the-box:
 
 - **Basic Audio Call (`basic_call.feature`)**: Validates two-party call setup with SDP offer/answer negotiation, 180 Ringing, 200 OK, in-dialog ACK, codec verification (`PCMU`), and BYE teardown.
 - **Early Media & Session Progress (`early_media.feature`)**: Validates RFC 3960 early-dialog media negotiation with 183 Session Progress containing SDP answer, early dialog state (`EARLY`), transitioning to `CONFIRMED` upon 200 OK and ACK.
 - **Digest Authentication (`digest_auth.feature`)**: Challenges an unauthenticated `REGISTER` with `401 Unauthorized`, captures challenge parameters, and verifies successful registration upon retrying with computed digest credentials.
 - **Reliable Provisionals (`provisional_prack.feature`)**: Enforces RFC 3262 `100rel` / `RSeq` reliable delivery with `PRACK` / `RAck` acknowledgement.
 - **Call Rejection (`call_rejection.feature`)**: Validates rejection handling with `486 Busy Here` and `Retry-After: 60`.
+- **Server Call Controller (`server_call_controller.feature`)**: End-to-end call flows directly against `CallController`.
+- **Server Registration (`server_registration.feature`)**: End-to-end `REGISTER` flows against `RegistrationController`.
 
 ### Executing BDD Scenarios
 

@@ -1,139 +1,129 @@
 # Kubernetes Deployment Guide for Micronaut SIP Platform
 
-This directory contains reference Kubernetes manifests for deploying the **Micronaut SIP Platform** application (`sip-app`), which hosts all SIP services (two-party calling, early-media, RFC 4240 NetAnn announcement media server, VoiceXML dialogs, and prototype voicemail/SGW controllers). Review security/controller gating and TLS settings before production exposure.
+This directory contains two Kustomize deployments for the **Micronaut SIP Platform**:
+
+1. **Registered Microservices Demo (`k8s/demo/`)**: A Kamailio SIP Registrar & Edge Proxy (`sip-proxy`) onto which 5 isolated feature pods (**`sip-netann`**, **`sip-voiceai`**, **`sip-vxml`**, **`sip-mailbox`**, **`sip-sgw`**) register their AoRs over SIP `REGISTER` using the single `net-pilgrim/sip-app:0.1.3` image.
+2. **Unified Standalone Deployment (`k8s/` + `k8s/sip-app/`)**: Single-deployment `sip-app` running all controllers together with `hostNetwork: true` for high-throughput RTP streaming.
 
 ## Directory Layout
 
-```
+```text
 k8s/
 ├── namespace.yaml                  # Dedicated 'sip-system' namespace
-├── kustomization.yaml              # Kustomize manifest aggregating all resources
-└── sip-app/
-    ├── configmap.yaml              # Configuration properties for sip-app
-    ├── deployment.yaml             # 2-replica Deployment with health/liveness probes
-    └── service.yaml                # LoadBalancer for SIP/RTP (5060/10000..10010) & ClusterIP (sip-app-mgmt) for :8080
+├── kustomization.yaml              # Unified standalone sip-app Kustomization
+├── sip-app/
+│   ├── configmap.yaml              # Configuration properties for unified sip-app
+│   ├── deployment.yaml             # hostNetwork Deployment with health/liveness probes & emptyDir volumes
+│   └── service.yaml                # LoadBalancer for SIP/RTP (5060/10000..10010) & ClusterIP (sip-app-mgmt :8080/:1554)
+└── demo/
+    ├── kustomization.yaml          # Registered microservices fleet Kustomization
+    ├── sip-proxy.yaml              # Kamailio Registrar/Proxy ConfigMap, Deployment & LoadBalancer Service (:5080)
+    └── services.yaml               # Shared ConfigMap + 5 feature Deployments (netann, voiceai, vxml, mailbox, sgw)
 ```
 
 ---
 
-## Architecture & Networking Considerations
+## Architecture: Registered Microservices Fleet (`k8s/demo/`)
 
-SIP and RTP services have specific networking characteristics in Kubernetes:
+Each feature pod runs on standard Kubernetes pod networking (no `hostNetwork: true`, schedules cleanly on single-node kind/k3s/minikube as well as multi-node clusters), advertises its `status.podIP`, and registers its service AoRs with Kamailio via [`SipAutoRegistrar`](../micronaut-sip/src/main/java/net/pilgrim/sip/client/SipAutoRegistrar.java):
 
-### 1. Signaling (Port 5060 UDP & TCP)
-- **Session Affinity**: Both services configure `sessionAffinity: ClientIP` with a 3-hour cache (`10800s`). This ensures that SIP transactions and in-dialog requests (`PRACK`, `ACK`, `BYE`, `INFO`) originating from the same client IP land consistently on the same pod.
-- **Service Types**:
-  - `LoadBalancer`: Standard cloud deployment (AWS NLB, GCP Network Load Balancer, Azure Standard LB) supporting multi-protocol (UDP and TCP) load balancing.
-  - `NodePort`: Suitable for bare-metal or on-premises edge SBC routing.
-  - `hostNetwork: true`: For ultra-low latency or large dynamic RTP port ranges without kube-proxy SNAT overhead.
+```mermaid
+flowchart LR
+    Client["SIP Client / UAC<br/>(Linphone / test-*.py)"] -->|SIP UDP/TCP :5080| Proxy["Kamailio Registrar & Proxy<br/>(sip-proxy :5080)"]
+    NetAnn["sip-netann<br/>AoR: annc, conf"] -.->|REGISTER| Proxy
+    VoiceAI["sip-voiceai<br/>AoR: ai, mrcp"] -.->|REGISTER| Proxy
+    VXML["sip-vxml<br/>AoR: vxml, dialog"] -.->|REGISTER| Proxy
+    Mailbox["sip-mailbox<br/>AoR: mailbox, manage, portal, greeting"] -.->|REGISTER| Proxy
+    SGW["sip-sgw<br/>AoR: sgw, tcap, scp-call, in-service"] -.->|REGISTER| Proxy
 
-### 2. Media Streaming & Advertised IP Resolution (RTP UDP Ports 10000–20000)
-VoIP media servers negotiate dynamic UDP ports per active call in SDP offer/answer exchanges (`m=audio <port> RTP/AVP ...` and `c=IN IP4 <ip>`). In Kubernetes, dynamic RTP media traversal requires special architectural handling:
+    Proxy -->|INVITE / in-dialog| NetAnn
+    Proxy -->|INVITE / in-dialog| VoiceAI
+    Proxy -->|INVITE / in-dialog| VXML
+    Proxy -->|INVITE / in-dialog| Mailbox
+    Proxy -->|INVITE / INFO / BYE| SGW
+```
 
-1. **Host Network Mode (`hostNetwork: true` & `dnsPolicy: ClusterFirstWithHostNet`)**:
-   - The `sip-app` deployment configures `hostNetwork: true`. This binds the container directly to the host node's network interfaces, eliminating `kube-proxy` SNAT/DNAT overhead and allowing direct packet transmission across the full dynamic RTP port range (`10000–20000`).
-   - `dnsPolicy: ClusterFirstWithHostNet` preserves internal Kubernetes CoreDNS resolution while operating on the host network.
-
-2. **Advertised IP via Downward API (`SIP_SERVER_ADVERTISED_IP`)**:
-   - When a pod sends an SDP answer or a SIP provisional/success response with a `Contact` header, it must NOT advertise `127.0.0.1` or internal container IP addresses to remote external clients.
-   - The deployment manifests inject the host node's external/routable IP using the Kubernetes Downward API:
-     ```yaml
-     - name: SIP_SERVER_ADVERTISED_IP
-       valueFrom:
-         fieldRef:
-           fieldPath: status.hostIP
-     ```
-   - Both `CallController` and `AnnouncementController` resolve `sip.server.advertised-ip` (falling back to host IP or non-loopback interface) and insert this routable address into:
-     - The `Contact` header: `<sip:<advertised-ip>:<server-port>>` (using the server's listening port, NOT the client's remote port).
-     - The SDP connection line: `c=IN IP4 <advertised-ip>`.
-     - The SDP origin line: `o=MicronautSIP ... IN IP4 <advertised-ip>`.
-     - In-dialog `BYE` requests: `Via: SIP/2.0/UDP <advertised-ip>:<server-port>;branch=...`.
-
-3. **Service Port Range & Symmetric RTP Latching**:
-   - The `Service` manifests declare representative media ports (`10000`, `10002`, `10004`, `10006`, `10008`, `10010`) to facilitate cloud firewall/security group port discovery.
-   - The media manager uses symmetric RTP latching (RFC 4961): when the remote endpoint emits its first RTP packet to the negotiated local RTP port, the server automatically latches onto the remote client's source IP and port.
-
-### 3. Observability & Health Probes (Port 8080 TCP)
-- **Liveness Probe**: `HTTP GET :8080/health/liveness`
-- **Readiness Probe**: `HTTP GET :8080/health/readiness`
-- **Startup Probe**: `HTTP GET :8080/health`
-- **Prometheus Metrics**: `HTTP GET :8080/prometheus` (automatically annotated for Prometheus Operator scraping).
+| Deployment | Enabled Feature Flag | Registered SIP AoRs | Extra ClusterIP Ports |
+| :--- | :--- | :--- | :--- |
+| `sip-netann` | `NETANN_ENABLED=true` | `annc`, `conf` | `:8080` (health/metrics) |
+| `sip-voiceai` | `VOICEAI_ENABLED=true`, `MRCP_SERVER_ENABLED=true` | `ai`, `mrcp` | `sip-voiceai-mrcp` (`:1554` MRCPv2, `:8080`) |
+| `sip-vxml` | `NETANN_VXML_ENABLED=true`, `WEBRTC_ENABLED=true` | `vxml`, `dialog` | `sip-vxml-http` (`:8080` `/webrtc`) |
+| `sip-mailbox` | `MAILBOX_ENABLED=true` | `mailbox`, `greeting`, `manage`, `portal` | `:8080` (`emptyDir` at `/tmp/mailbox`) |
+| `sip-sgw` | `SGW_ENABLED=true` | `sgw`, `tcap`, `scp-call`, `in-service` | `:8080` (`302` redirects -> `sip-proxy:5080`) |
 
 ---
 
-## Deployment Instructions
+## 1. Build Container Images
 
-### 1. Build and Push Container Images
+Build the non-root (`UID 10001`, `libsctp1`-enabled) application image and Kamailio proxy image from the repository root:
 
-#### Option A: Build with Gradle (JVM Base)
 ```bash
-./gradlew :sip-app:dockerBuild
+# Build sip-app image (used by both unified k8s/ and all 5 pods in k8s/demo/)
+docker build -f demo/app/Dockerfile -t net-pilgrim/sip-app:0.1.3 .
+
+# Build Kamailio registrar/proxy image (used by k8s/demo/)
+docker build -f demo/proxy/Dockerfile -t net-pilgrim/sip-proxy:0.1.3 demo/proxy
 ```
 
-#### Option B: Build GraalVM Native Image Containers (Ultra-low latency, ~20ms startup, ~45MB RSS)
+*(With `podman`, substitute `podman build`. If using `kind` or `minikube`, load the local images with `kind load docker-image net-pilgrim/sip-app:0.1.3 net-pilgrim/sip-proxy:0.1.3`.)*
+
+---
+
+## 2. Deploy Registered Microservices Demo (`k8s/demo/`)
+
 ```bash
-./gradlew :sip-app:dockerBuildNative
+kubectl apply -k k8s/demo/
+
+# Verify all 6 pods are Running and Ready
+kubectl get pods,svc -n sip-system
+
+# Inspect active SIP REGISTER bindings inside Kamailio
+kubectl exec -n sip-system deploy/sip-proxy -- kamcmd ul.dump
 ```
 
-### 2. Deploy with Kustomize
+### Exercise Registered Services via Port-Forward / LoadBalancer
 
-Apply the entire stack with a single command:
+```bash
+# Expose Kamailio TCP signaling locally
+kubectl port-forward svc/sip-proxy 5080:5080 -n sip-system &
+
+# Test NetAnn, VXML, VoiceAI, Mailbox, and SGW through the Kamailio registrar
+python3 demo/test-call.py annc
+python3 demo/test-call.py vxml
+python3 demo/test-call.py ai
+python3 demo/test-mailbox.py --transport tcp
+python3 demo/test-sgw.py --port 5080 --transport tcp --camel
+
+# Open WebRTC VXML UI
+kubectl port-forward svc/sip-vxml-http 8083:8080 -n sip-system &
+# Browse to http://localhost:8083/webrtc
+```
+
+---
+
+## 3. Deploy Unified Standalone `sip-app` (`k8s/`)
+
+For high-throughput single-app deployments with `hostNetwork: true` and direct dynamic RTP ports (`10000–20000`):
+
 ```bash
 kubectl apply -k k8s/
-```
-
-Or deploy individual applications:
-```bash
-# Create namespace
-kubectl apply -f k8s/namespace.yaml
-
-# Deploy sip-app
-kubectl apply -f k8s/sip-app/
-```
-
-### 3. Verify Deployment
-
-Check that all pods and services are healthy:
-```bash
 kubectl get pods,svc -n sip-system
 ```
 
-Check the health status (via the internal `ClusterIP` management service `sip-app-mgmt`):
+### Networking Notes (Unified `hostNetwork: true` Mode)
+- **Signaling (`5060/UDP` & `5060/TCP`)**: The `sip-app` `LoadBalancer` Service configures `sessionAffinity: ClientIP` (`10800s`) so transactions and in-dialog requests stay pinned to the same pod (`sip-app-mgmt` is a `ClusterIP` management service on `:8080` and `:1554`).
+- **Advertised IP**: Injected via Downward API (`status.hostIP`) into `SIP_SERVER_ADVERTISED_IP` for `Contact`, SDP `c=`/`o=`, and `BYE` `Via` headers.
+- **Storage**: `emptyDir` volumes are mounted at `/tmp/mailbox` and `/tmp/media` for non-root UID `10001`. Swap for a `PersistentVolumeClaim` or S3/GCS Object Storage in production.
+- **Probes**: `/health/liveness`, `/health/readiness`, `/health`, and `/prometheus` on `:8080`.
+
 ```bash
 kubectl port-forward svc/sip-app-mgmt 8080:8080 -n sip-system &
 curl -i http://localhost:8080/health
 ```
 
-Output (Micronaut Management format):
-```json
-{
-  "name": "sip-app",
-  "status": "UP",
-  "details": {
-    "sip": {
-      "name": "sip",
-      "status": "UP",
-      "details": {
-        "running": true,
-        "udpPort": 5060,
-        "tcpPort": 5060,
-        "activeSessions": 0
-      }
-    }
-  }
-}
-```
+### Test Standalone Signaling via SIPp
 
----
-
-## Test Signaling via SIPp
-
-Run a test call against the deployed `sip-app` LoadBalancer IP:
 ```bash
 sipp -sn uac -s 100 <EXTERNAL-IP>:5060 -m 10 -l 1
-```
-
-Run a test announcement against NetAnn on `sip-app` (`play=` is required per RFC 4240):
-```bash
 sipp -sn uac -s "annc;play=tone:440,1000" <EXTERNAL-IP>:5060 -m 1 -l 1
 ```

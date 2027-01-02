@@ -1,7 +1,10 @@
 package net.pilgrim.sgw.service;
 
+import io.micronaut.core.annotation.Nullable;
 import jakarta.annotation.PreDestroy;
+import jakarta.inject.Inject;
 import jakarta.inject.Singleton;
+import net.pilgrim.sgw.config.SignallingGatewayConfiguration;
 import net.pilgrim.sgw.model.TcapMessage;
 import net.pilgrim.sip.model.SipRequest;
 import net.pilgrim.sip.model.SipResponse;
@@ -35,6 +38,13 @@ public class TcapDialogueManager {
 
     public TcapDialogueManager() {
         this(DEFAULT_SESSION_TTL, Duration.ofSeconds(60));
+    }
+
+    @Inject
+    public TcapDialogueManager(@Nullable SignallingGatewayConfiguration config) {
+        this(config != null && config.getDialogueTtlSeconds() > 0
+                ? Duration.ofSeconds(config.getDialogueTtlSeconds())
+                : DEFAULT_SESSION_TTL, Duration.ofSeconds(60));
     }
 
     public TcapDialogueManager(Duration sessionTtl, Duration cleanupInterval) {

@@ -40,6 +40,7 @@ import java.util.function.Predicate;
  * Request-URI format:
  *   sip:annc@ms.example.net;play=<url>[;repeat=N|forever][;delay=ms][;duration=ms][;locale=xx]
  */
+@Requires(property = "netann.enabled", notEquals = "false", defaultValue = "true")
 @SipController
 public class AnnouncementController {
 
@@ -372,6 +373,9 @@ public class AnnouncementController {
             String proto = Optional.ofNullable(originalInvite.getTransport()).map(Enum::name).orElse("UDP");
             String branch = "z9hG4bK-bye-" + UUID.randomUUID().toString().substring(0, 8);
             bye.getHeaders().set(SipHeaders.VIA, "SIP/2.0/" + proto + " " + host + ":" + port + ";branch=" + branch + ";rport");
+            for (String rr : originalInvite.getHeaders().getAll(SipHeaders.RECORD_ROUTE)) {
+                bye.getHeaders().add(SipHeaders.ROUTE, rr);
+            }
 
             LOG.info("Sending BYE for completed announcement Call-ID: {} to {}", callId, targetUri);
             sipServer.send(bye, originalInvite.getRemoteAddress());

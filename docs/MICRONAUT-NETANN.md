@@ -327,7 +327,7 @@ sequenceDiagram
 
 ---
 
-### Call Flow 6: Duration-Capped Playback (`duration=5000`)
+### Call Flow 6: Duration-Capped Playback (`duration=3000`)
 
 When a `duration` parameter is supplied, the media server enforces a hard time ceiling. If audio playback or looping would otherwise exceed this duration, the server terminates the stream at the deadline and emits an in-dialog `BYE`.
 
@@ -439,7 +439,7 @@ sequenceDiagram
 
 ### Call Flow 9: Persistent TCP Signaling Transport
 
-`micronaut-netann` transparently supports TCP signaling (RFC 3261 §18.1.1) alongside UDP. In this mode, SIP signaling messages flow over a persistent TCP stream socket, while 20ms audio frames stream asynchronously over UDP:
+The NetAnn service in `:sip-app` transparently supports TCP signaling (RFC 3261 §18.1.1) alongside UDP. In this mode, SIP signaling messages flow over a persistent TCP stream socket, while 20ms audio frames stream asynchronously over UDP:
 
 ```mermaid
 sequenceDiagram
@@ -464,7 +464,7 @@ sequenceDiagram
 
 ## 4. GraalVM Native Image Compilation
 
-`micronaut-netann` is fully configured for Ahead-of-Time (AOT) GraalVM Native Image compilation with **zero reflection**, instantaneous startup, and reduced memory footprint:
+`:sip-app` is fully configured for Ahead-of-Time (AOT) GraalVM Native Image compilation with **zero reflection**, instantaneous startup, and reduced memory footprint:
 
 - **Startup Latency**: ~15–20 ms (compared to 650 ms on JVM)
 - **Idle Memory Footprint**: ~44 MB RSS (compared to 190 MB on JVM)
@@ -489,23 +489,29 @@ Binary location:
 
 ## 5. Kubernetes Deployment
 
-The application includes production-ready manifests in [`k8s/sip-app/`](../k8s/sip-app/):
+The repository includes two Kustomize deployments under [`k8s/`](../k8s/):
 
-- **Deployment**: Configured with `hostNetwork: true` and `dnsPolicy: ClusterFirstWithHostNet` for direct high-throughput dynamic RTP port streaming (`10000–20000`), Downward API injection for `SIP_SERVER_ADVERTISED_IP`, liveness (`:8080/health/liveness`), readiness (`:8080/health/readiness`), startup probes, non-root security context, and resource boundaries.
-- **Service**: Exposes port `5060/UDP`, `5060/TCP`, `8080/TCP`, and representative RTP UDP media ports (`10000..10010`) with `sessionAffinity: ClientIP`.
-- **ConfigMap**: Configurable server names, rate limits, audio port bounds, NetAnn security caps, and prompt locations.
-- **Prompt Volume**: Mounted storage volume (`/var/netann/prompts`) for provisioning custom audio announcements.
+- **Standalone unified `sip-app` ([`k8s/sip-app/`](../k8s/sip-app/))**:
+  - **Deployment**: Configured with `hostNetwork: true` and `dnsPolicy: ClusterFirstWithHostNet` for direct dynamic RTP port streaming (`10000–20000`), Downward API injection for `SIP_SERVER_ADVERTISED_IP`, liveness (`:8080/health/liveness`), readiness (`:8080/health/readiness`), startup probes, non-root security context (UID `10001`), and `emptyDir` storage mounts (`/tmp/mailbox`, `/tmp/media`).
+  - **Services**: `sip-app` (`LoadBalancer`, `sessionAffinity: ClientIP`) exposes `5060/UDP`, `5060/TCP`, and representative RTP ports (`10000..10010`); `sip-app-mgmt` (`ClusterIP`) exposes `8080/TCP` (health/metrics) and `1554/TCP` (MRCPv2).
+  - **ConfigMap**: Configures server limits, rate limits, audio port bounds, and storage paths.
+- **Registered microservices demo ([`k8s/demo/`](../k8s/demo/))**:
+  - Deploys Kamailio registrar (`sip-proxy`) plus 5 isolated microservice pods (`sip-netann`, `sip-voiceai`, `sip-vxml`, `sip-mailbox`, `sip-sgw`) that auto-register their AoRs (`annc`, `ai`/`mrcp`, `vxml`/`dialog`, `mailbox`, `sgw`/`scp-call`) over SIP `REGISTER`.
 
 To deploy via Kustomize:
 ```bash
+# Unified standalone deployment
 kubectl apply -k k8s/
+
+# Or registered microservices fleet behind Kamailio SIP proxy
+kubectl apply -k k8s/demo/
 ```
 
 ---
 
 ## 6. Security Controls & Non-Blocking Reactive Architecture
 
-Production media servers face severe vulnerabilities if prompts or call durations are unconstrained. `micronaut-netann` implements multi-layer defense-in-depth:
+Production media servers face severe vulnerabilities if prompts or call durations are unconstrained. The NetAnn service implements multi-layer defense-in-depth:
 
 ### 1. SSRF Guardrails (`AnnouncementAudioLoader`)
 - **Disabled by Default**: HTTP(S) prompt loading is disabled by default (`netann.audio.http-enabled=false`).
@@ -535,7 +541,7 @@ Production media servers face severe vulnerabilities if prompts or call duration
 
 ## 7. 1-Hour Performance & Stability Benchmark
 
-A comprehensive 1-hour sustained performance and concurrency benchmark was executed against `micronaut-netann` using SIPp:
+A comprehensive 1-hour sustained performance and concurrency benchmark was executed against `:sip-app` (NetAnn) using SIPp:
 - **Call Arrival Rate**: 50.0 calls/second sustained continuously
 - **Audio Playback Duration**: 2.0 seconds (`play=builtin:tone:440,2000;duration=2000`)
 - **Active Session Concurrency**: ~100 active calls sustained continuously (average: 98.8, peak: 102)
